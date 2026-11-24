@@ -58,6 +58,27 @@ To set the target branch when starting Inantis, add `--base origin/main` to the 
 
 Select **?** in the header for a guided tour. To start with the tour open, add `--tour` to the Inantis command.
 
+## Tutorials
+
+### Review a pull request locally
+
+[Watch the pull request review tutorial](assets/videos/review-pull-request.mp4).
+
+1. Fetch the pull request's branch and check it out locally. For example, with the GitHub CLI, run `gh pr checkout 123` in the repository.
+2. Start Inantis with `npm exec --yes --package=git+https://github.com/DonGiulio/inantis.git -- inantis --base origin/main`, replacing `origin/main` with the pull request's target branch.
+3. Select files in the sidebar and review the diff. Open the full file when you need more context.
+4. Add line or range comments, or start a general discussion. Save comments as drafts with **Add to review**, then publish them with **Complete review**.
+5. Follow the conversations in **Discussions**. Inantis keeps the review local; it does not submit comments or approve the pull request on GitHub or GitLab.
+
+### Monitor an agent building a feature
+
+[Watch the agentic development tutorial](assets/videos/monitor-agentic-development.mp4).
+
+1. Install the plugin for your agent and restart the harness. Start a feature task in the repository; the agent can launch Inantis for the review.
+2. Open the local review URL and select the target branch if Inantis cannot infer it. Keep the review open while the agent works: the diff updates as repository files change.
+3. Inspect changed files and comment on lines or ranges that need attention. Use **Send now** for immediate feedback, or collect drafts and publish them with **Complete review**.
+4. Check **Discussions** for the agent's replies and review the updated diff. Continue the conversation as needed; you decide when to close a discussion.
+
 ## How it works
 
 Inantis runs locally and updates the review as repository files change. Drafts stay on your machine; published comments are made available to the agent in the repository. You decide when to close a discussion.
