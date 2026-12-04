@@ -4,6 +4,7 @@ import { t, formatDate } from './i18n'
 import { renderMarkdown } from './markdown'
 import type { Thread } from './types'
 
+defineOptions({ inheritAttrs: false })
 const props = defineProps<{ thread: Thread; compact?: boolean; collapseResolved?: boolean; showResolved?: boolean; showLocation?: boolean }>()
 const emit = defineEmits<{ changed: []; error: [message: string]; openFile: [path: string] }>()
 const reply = ref('')
@@ -40,9 +41,11 @@ async function saveEdit(id: string) {
 </script>
 
 <template>
-  <button v-if="compact && thread.resolved && !expanded" class="resolved-thread-icon" :data-thread-id="thread.id" :aria-label="t('expandResolvedDiscussion')" :title="t('expandResolvedDiscussion')" @click="expanded = true">✓</button>
+  <button v-if="compact && thread.resolved" v-bind="$attrs" type="button" class="resolved-thread-icon" :data-thread-id="expanded ? undefined : thread.id"
+    :aria-expanded="expanded" :aria-label="t(expanded ? 'collapseDiscussion' : 'expandResolvedDiscussion')" :title="t(expanded ? 'collapseDiscussion' : 'expandResolvedDiscussion')"
+    @click="expanded = !expanded">✓</button>
   <button v-else-if="collapseResolved && thread.resolved && !expanded" class="resolved-thread-summary" :data-thread-id="thread.id" :aria-label="t('expandResolvedDiscussion')" aria-expanded="false" @click="expanded = true"><span class="resolved">✓ {{ t('resolved') }}</span><span v-if="thread.path" class="resolved-thread-location">{{ thread.path }}<template v-if="thread.line !== null">:{{ thread.startLine !== undefined ? `${thread.startLine}–` : '' }}{{ thread.line }}</template></span><span class="resolved-thread-preview">{{ thread.messages[0]?.body }}</span><span aria-hidden="true">▾</span></button>
-  <section v-else class="thread" :data-thread-id="thread.id" :aria-label="!thread.path ? t('generalDiscussion') : thread.startLine !== undefined ? `Discussion on lines ${thread.startLine}–${thread.line}` : t('discussionOnLine', { line: thread.line ?? '' })">
+  <section v-if="!thread.resolved || expanded || (!compact && !collapseResolved)" class="thread" :data-thread-id="thread.id" :aria-label="!thread.path ? t('generalDiscussion') : thread.startLine !== undefined ? `Discussion on lines ${thread.startLine}–${thread.line}` : t('discussionOnLine', { line: thread.line ?? '' })">
     <div class="thread-heading">
       <span v-if="thread.startLine !== undefined">Lines {{ thread.startLine }}–{{ thread.line }}</span>
       <strong>{{ t('discussion') }} <span v-if="thread.resolved" class="resolved">{{ t('resolved') }}</span></strong>

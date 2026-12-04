@@ -7,6 +7,8 @@
 - Read each file's patch and line counts with one Git call instead of two.
 - See open threads per file and click the resolved count in parentheses to show or hide those conversations in the diff.
 - Browse changed files in a compact directory tree. Click a folder icon to collapse or expand just that branch.
+- Distinguish the two arrow controls by their labels: `comments` and `selection`.
+- Click a resolved thread’s checkmark to expand it, then click the same checkmark to collapse it without moving the pointer.
 - Keep Windows review sessions associated with the same repository when its path is written differently.
 - Follow the video tutorials in the README to get started with reviews.
 

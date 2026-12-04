@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { t } from './i18n'
 
 const props = withDefaults(defineProps<{
   labels?: { previous: string; next: string; count: string }
@@ -252,6 +253,7 @@ onBeforeUnmount(() => {
   <div ref="host" class="selection-search">
     <div v-for="(rect, index) in rectangles" :key="index" class="selection-mark" :class="{ active: rect.active }" :style="{ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }" aria-hidden="true"></div>
     <div v-if="total" class="selection-controls" role="group" aria-label="Selection occurrences" @mousedown.prevent>
+      <small>{{ t('selectionLabel') }}</small>
       <span aria-live="polite">{{ props.labels.count.replace('{current}', String(current + 1)).replace('{total}', String(total)) }}</span>
       <button type="button" :aria-label="props.labels.previous" :title="props.labels.previous" @click="navigate(-1)">↑</button>
       <button type="button" :aria-label="props.labels.next" :title="props.labels.next" @click="navigate(1)">↓</button>

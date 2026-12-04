@@ -9,6 +9,7 @@ export const en = {
   expandFold: 'Expand code starting at line {line}', collapseFold: 'Collapse code starting at line {line}', hiddenFoldLines: { one: '{count} line hidden', other: '{count} lines hidden' },
   selectionOccurrences: { one: '{count} occurrence in file', other: '{count} occurrences in file' },
   commentNavigation: 'Navigate discussions', previousComment: 'Previous discussion', nextComment: 'Next discussion',
+  commentsLabel: 'comments', selectionLabel: 'selection',
   openThreads: { one: '{count} open thread', other: '{count} open threads' },
   showClosedThreads: { one: 'Show {count} closed thread in {path}', other: 'Show {count} closed threads in {path}' },
   hideClosedThreads: { one: 'Hide {count} closed thread in {path}', other: 'Hide {count} closed threads in {path}' },

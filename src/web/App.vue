@@ -565,6 +565,7 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
   <header class="topbar"><div class="brand"><span class="brand-mark">◈</span> {{ t('appTitle') }}</div><span v-if="diff" class="repo-path" :title="diff.root">{{ diff.root }}</span><button v-if="!closed" type="button" :aria-label="t('tourOpen')" :title="t('tourOpen')" @click="startTour">?</button><button v-if="!closed && hasDrafts" class="primary" :disabled="busy" @click="completeReview">{{ t('completeReview') }}</button><details class="close-menu"><summary>{{ t('closeReview') }}</summary><div class="close-panel"><p>{{ t('keepMarkdown') }}</p><div class="actions"><button :disabled="busy" @click="closeReview(true)">{{ t('keep') }}</button><button class="danger" :disabled="busy" @click="closeReview(false)">{{ t('delete') }}</button></div></div></details></header>
   <SelectionSearch v-if="!closed" @selection="selectedText = $event" />
   <div v-if="!closed && navigationThreads.length" class="comment-navigation" :class="{ 'with-selection': selectedText }" role="group" :aria-label="t('commentNavigation')">
+    <small>{{ t('commentsLabel') }}</small>
     <span aria-live="polite">{{ currentThreadIndex + 1 }} / {{ navigationThreads.length }}</span>
     <button type="button" :aria-label="t('previousComment')" :title="t('previousComment')" @click="navigateThread(-1)">↑</button>
     <button type="button" :aria-label="t('nextComment')" :title="t('nextComment')" @click="navigateThread(1)">↓</button>
