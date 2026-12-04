@@ -4,3 +4,4 @@ dist/
 .omp/
 .agentic-review-*.md
 /.tmp/
+.DS_Store
