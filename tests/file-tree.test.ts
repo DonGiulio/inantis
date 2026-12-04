@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileTreeRows } from '../src/web/file-tree'
+import type { DiffFile } from '../src/web/types'
+
+function outline(paths: string[]) {
+  const files: DiffFile[] = paths.map(path => ({ path, status: 'A', additions: 1, deletions: 0, binary: false, patch: '', contextId: 'v1', uncommitted: true }))
+  return fileTreeRows(files).map(row => [row.depth, row.label, row.kind === 'file' ? row.file.path : row.path])
+}
+
+test('compacts directory chains but keeps direct files above nested directories', () => {
+  assert.deepEqual(outline(['bin/data/other/items.js', 'bin/data/items.js', 'LICENSE']), [
+    [0, 'LICENSE', 'LICENSE'],
+    [0, 'bin/data', 'bin/data'],
+    [1, 'items.js', 'bin/data/items.js'],
+    [1, 'other', 'bin/data/other'],
+    [2, 'items.js', 'bin/data/other/items.js'],
+  ])
+})
+
+test('keeps branching ancestors and compacts only within each filtered branch', () => {
+  const paths = ['src/a/b/x.js', 'src/c/x.js']
+  assert.deepEqual(outline(paths), [
+    [0, 'src', 'src'],
+    [1, 'a/b', 'src/a/b'],
+    [2, 'x.js', 'src/a/b/x.js'],
+    [1, 'c', 'src/c'],
+    [2, 'x.js', 'src/c/x.js'],
+  ])
+  assert.deepEqual(outline(paths.slice(1)), [[0, 'src/c', 'src/c'], [1, 'x.js', 'src/c/x.js']])
+})

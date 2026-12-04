@@ -4,14 +4,16 @@ import { t, formatDate } from './i18n'
 import { renderMarkdown } from './markdown'
 import type { Thread } from './types'
 
-const props = defineProps<{ thread: Thread; compact?: boolean; collapseResolved?: boolean; showLocation?: boolean }>()
+const props = defineProps<{ thread: Thread; compact?: boolean; collapseResolved?: boolean; showResolved?: boolean; showLocation?: boolean }>()
 const emit = defineEmits<{ changed: []; error: [message: string]; openFile: [path: string] }>()
 const reply = ref('')
 const editing = ref<string | null>(null)
 const editedBody = ref('')
 const busy = ref(false)
 const expanded = ref(false)
-watch(() => props.thread.resolved, () => { expanded.value = false })
+watch([() => props.thread.resolved, () => props.showResolved], ([resolved, showResolved]) => {
+  expanded.value = resolved && showResolved === true
+}, { immediate: true })
 
 async function request(path: string, method: string, body?: unknown) {
   busy.value = true

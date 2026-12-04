@@ -9,7 +9,7 @@ import { commentLineClasses } from './comment-highlights'
 import type { ChangeRange } from './inline-diff'
 import type { DiffLine, Thread } from './types'
 
-const props = defineProps<{ path: string; lines: DiffLine[]; threads: Thread[]; wrap?: boolean; inlineChanges?: Map<string, ChangeRange[]>; navigationVersion?: number }>()
+const props = defineProps<{ path: string; lines: DiffLine[]; threads: Thread[]; wrap?: boolean; inlineChanges?: Map<string, ChangeRange[]>; navigationVersion?: number; showResolved?: boolean }>()
 const commentThreads = computed(() => props.threads.filter(thread => thread.path === props.path && thread.line !== null))
 const emit = defineEmits<{ changed: []; error: [message: string]; openFile: [path: string]; expand: [value: { key: string; direction: 'top' | 'bottom' | 'all' }] }>()
 type Row = { key: string; header?: DiffLine; old?: DiffLine; new?: DiffLine }
@@ -219,7 +219,7 @@ async function save(published = false) {
       <div v-if="closedFolds.has(row.key) && folds.has(index)" class="fold-summary">{{ t('hiddenFoldLines', { count: folds.get(index)! - index }) }}</div>
       <div class="split-threads">
         <div v-for="side in (['old', 'new'] as const)" :key="side" class="line-threads">
-          <ThreadView v-for="(thread, index) in matches(row).filter(thread => thread.side === side)" :key="thread.id" :thread="thread" :style="{ '--thread-index': index }" compact @changed="emit('changed')" @error="emit('error', $event)" @open-file="emit('openFile', $event)" />
+          <ThreadView v-for="(thread, index) in matches(row).filter(thread => thread.side === side)" :key="thread.id" :thread="thread" :show-resolved="showResolved" :style="{ '--thread-index': index }" compact @changed="emit('changed')" @error="emit('error', $event)" @open-file="emit('openFile', $event)" />
         </div>
       </div>
       <form v-if="composing(row)" class="composer" @submit.prevent="save()"><textarea v-focus v-model="body" :aria-label="t('newComment')" :placeholder="t('writeComment')" rows="3"></textarea><div class="actions"><button class="primary" :disabled="busy || !body.trim()">{{ t('addToReview') }}</button><button type="button" :disabled="busy || !body.trim()" @click="save(true)">{{ t('sendNow') }}</button><button type="button" :disabled="busy" @click="composer = null">{{ t('cancel') }}</button></div></form>

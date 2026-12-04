@@ -8,6 +8,8 @@ import SelectionSearch from './SelectionSearch.vue'
 import IgnoreWarning from './IgnoreWarning.vue'
 import ContextGap from './ContextGap.vue'
 import FileIcon from './FileIcon.vue'
+import SidebarFiles from './SidebarFiles.vue'
+import { fileThreadCounts } from './file-thread-counts'
 import Walkthrough from './Walkthrough.vue'
 import { findFolds } from './folding'
 import { inlineChanges } from './inline-diff'
@@ -116,14 +118,8 @@ const commentThreadsByPath = computed(() => {
   }
   return grouped
 })
-const commentCounts = computed(() => {
-  const counts = new Map<string, number>()
-  for (const thread of threads.value) if (thread.path) counts.set(thread.path, (counts.get(thread.path) ?? 0) + thread.messages.length)
-  return counts
-})
-function commentCount(file: DiffFile) {
-  return (commentCounts.value.get(file.path) ?? 0) + (file.oldPath && file.oldPath !== file.path ? commentCounts.value.get(file.oldPath) ?? 0 : 0)
-}
+const commentCounts = computed(() => fileThreadCounts(diff.value?.files ?? [], threads.value))
+const shownClosed = ref(new Set<string>())
 const navigationVersions = ref<Record<string, number>>({})
 const currentThread = ref('')
 const navigationThreads = computed(() => {
@@ -144,14 +140,14 @@ function unplacedOpenedThreads(path: string, content: string) {
   const lineCount = content.split('\n').length
   return threads.value.filter(thread => thread.path === path && (thread.side !== 'new' || thread.line === null || thread.line > lineCount))
 }
-const groups = computed(() => {
-  const result = new Map<string, DiffFile[]>()
-  for (const file of filteredFiles.value) {
-    const dir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '.'
-    result.set(dir, [...(result.get(dir) || []), file])
+function toggleClosedThreads(file: DiffFile) {
+  if (!shownClosed.value.delete(file.path)) {
+    shownClosed.value.add(file.path)
+    closedDiffFolds.value.delete(file.contextId)
+    navigationVersions.value[file.path] = (navigationVersions.value[file.path] ?? 0) + 1
+    jump(file.path)
   }
-  return result
-})
+}
 const totals = computed(() => (diff.value?.files || []).reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 }))
 function initialGaps(patch: string): DiffLine[] {
   const lines = parsePatch(patch)
@@ -592,8 +588,7 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
       <aside v-if="view === 'changes'" class="sidebar" :aria-label="t('fileNavigation')">
         <div class="sidebar-title"><strong>{{ t('files') }} <span class="count">{{ diff?.files.length || 0 }}</span></strong><div class="view-switch"><button :class="{ selected: !tree }" :aria-label="t('listView')" :aria-pressed="!tree" @click="tree = false">☰</button><button :class="{ selected: tree }" :aria-label="t('treeView')" :aria-pressed="tree" @click="tree = true">⊞</button></div></div>
         <label class="sr-only" for="search">{{ t('searchChangedFiles') }}</label><input id="search" v-model="search" class="search" :placeholder="t('searchFilesPlaceholder')">
-        <nav v-if="tree" :aria-label="t('changedFiles')"><div v-for="[dir, files] in groups" :key="dir" class="file-group"><div class="directory" :title="dir"><FileIcon directory /><span class="directory-prefix">{{ dir.slice(0, -16) }}</span><span class="directory-suffix">{{ dir.slice(-16) }}</span></div><button v-for="file in files" :key="file.path" class="file-link nested" :class="{ reviewed: reviewed[file.path] === file.contextId, 'active-file': activeFile === file.path }" :aria-current="activeFile === file.path ? 'location' : undefined" @click="jump(file.path)"><span class="file-name"><FileIcon :path="file.path" /> {{ file.path.split('/').pop() }} <span v-if="selectionCounts[file.path]" class="selection-count" :title="t('selectionOccurrences', { count: selectionCounts[file.path] })">{{ selectionCounts[file.path] }}</span><span v-if="commentCount(file)" class="comment-count" :title="t('fileComments', { count: commentCount(file) })" :aria-label="t('fileComments', { count: commentCount(file) })"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H7l-3 2v-2H2z" /></svg>{{ commentCount(file) }}</span></span><span class="file-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span></button></div></nav>
-        <nav v-else :aria-label="t('changedFiles')"><button v-for="file in filteredFiles" :key="file.path" class="file-link" :class="{ reviewed: reviewed[file.path] === file.contextId, 'active-file': activeFile === file.path }" :aria-current="activeFile === file.path ? 'location' : undefined" @click="jump(file.path)"><span class="file-name"><FileIcon :path="file.path" /> {{ file.path }} <span v-if="selectionCounts[file.path]" class="selection-count" :title="t('selectionOccurrences', { count: selectionCounts[file.path] })">{{ selectionCounts[file.path] }}</span><span v-if="commentCount(file)" class="comment-count" :title="t('fileComments', { count: commentCount(file) })" :aria-label="t('fileComments', { count: commentCount(file) })"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H7l-3 2v-2H2z" /></svg>{{ commentCount(file) }}</span></span><span class="file-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span></button></nav>
+        <SidebarFiles :files="filteredFiles" :tree="tree" :active-file="activeFile" :reviewed="reviewed" :selection-counts="selectionCounts" :counts="commentCounts" :shown-closed="shownClosed" @jump="jump" @toggle-closed="toggleClosedThreads" />
         <p v-if="!filteredFiles.length" class="muted">{{ t('noFiles') }}</p>
         <form class="open-file" @submit.prevent="openFile()"><label for="file-path"><strong>{{ t('openAFile') }}</strong></label><p>{{ t('browseFiles') }}</p><input id="file-path" v-model="filePath" :placeholder="t('pathPlaceholder')" required><button>{{ t('openFile') }}</button></form>
         <form class="open-file" @submit.prevent="searchCode"><label for="code-query"><strong>{{ t('searchCode') }}</strong></label><p>{{ t('searchRepository') }}</p><input id="code-query" v-model="codeQuery" :placeholder="t('searchPlaceholder')" required><button :disabled="searching">{{ t(searching ? 'searching' : 'search') }}</button></form>
@@ -623,10 +618,10 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
         <section v-for="file in filteredFiles" :id="`file-${file.path}`" :key="file.path" class="file-card" :data-diff-path="file.path">
           <div v-if="file.uncommitted" class="uncommitted-indicator">{{ t('uncommitted') }}</div>
           <div class="file-header"><button class="collapse" :aria-expanded="!collapsed.has(file.path)" :aria-label="t(collapsed.has(file.path) ? 'expandFile' : 'collapseFile', { path: file.path })" @click="toggle(file.path)">{{ collapsed.has(file.path) ? '›' : '⌄' }}</button><FileIcon :path="file.path" /><strong>{{ file.path }}</strong><span v-if="file.oldPath" class="muted">{{ t('fromPath', { path: file.oldPath }) }}</span><span class="status">{{ file.status }}</span><span class="file-actions"><button v-if="!file.binary && file.status !== 'D'" class="file-action" :aria-label="t('openFullFile')" :title="t('openFullFile')" @click="openFile(file.path)">▤</button><button class="file-action" :aria-pressed="reviewed[file.path] === file.contextId" :aria-label="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" :title="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" @click="toggleReviewed(file)">{{ reviewed[file.path] === file.contextId ? '✓' : '○' }}</button></span><span class="file-header-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span></div>
-          <ThreadView v-for="thread in unplacedFileThreads(file)" :key="thread.id" :thread="thread" show-location @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
+          <ThreadView v-for="thread in unplacedFileThreads(file)" :key="thread.id" :thread="thread" show-location collapse-resolved :show-resolved="shownClosed.has(file.path)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
           <div v-if="!collapsed.has(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrap }" @pointercancel.capture="commentDragging = false">
             <p v-if="file.binary" class="empty">{{ t('binaryFile') }}</p><p v-else-if="!parsed.get(file.path)?.length" class="empty">{{ t('noTextDiff') }}</p>
-            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="threads" :wrap="wrap" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
+            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="threads" :show-resolved="shownClosed.has(file.path)" :wrap="wrap" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
             <div v-else class="unified-lines">
               <template v-for="(line, index) in parsed.get(file.path)" :key="line.key">
                 <template v-if="!hiddenFold(index, diffFolds.get(file.contextId) || new Map(), start => closedDiffFolds.get(file.contextId)?.has((parsed.get(file.path) || [])[start].key) ?? false)">
@@ -641,7 +636,7 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
                   </template>
                 </div>
                 <div v-if="closedDiffFolds.get(file.contextId)?.has(line.key) && diffFolds.get(file.contextId)?.has(index)" class="fold-summary">{{ t('hiddenFoldLines', { count: diffFolds.get(file.contextId)!.get(index)! - index }) }}</div>
-                <div class="line-threads"><ThreadView v-for="(thread, index) in lineThreads(file.path, line)" :key="thread.id" :thread="thread" :style="{ '--thread-index': index }" compact @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" /></div>
+                <div class="line-threads"><ThreadView v-for="(thread, index) in lineThreads(file.path, line)" :key="thread.id" :thread="thread" :style="{ '--thread-index': index }" compact :show-resolved="shownClosed.has(file.path)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" /></div>
                 <form v-if="isComposer(file.path, line)" class="composer" @submit.prevent="saveComment()"><textarea v-focus v-model="comment" :aria-label="t('newComment')" :placeholder="t('writeComment')" rows="3"></textarea><div class="actions"><button class="primary" :disabled="busy || !comment.trim()">{{ t('addToReview') }}</button><button type="button" :disabled="busy || !comment.trim()" @click="saveComment(true)">{{ t('sendNow') }}</button><button type="button" :disabled="busy" @click="composer = null">{{ t('cancel') }}</button></div></form>
                 </template>
               </template>
