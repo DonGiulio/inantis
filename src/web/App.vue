@@ -15,6 +15,7 @@ import { findFolds } from './folding'
 import { inlineChanges } from './inline-diff'
 import { commentLineClasses } from './comment-highlights'
 import { restoreComparison, type ComparisonMode } from './comparison-state'
+import { trackThreadViewport } from './thread-viewport'
 import { parsePatch, parseExpandedPatch, revealContext, type Diff, type DiffFile, type DiffLine, type Thread } from './types'
 
 type Mode = ComparisonMode
@@ -121,6 +122,7 @@ const commentCounts = computed(() => fileThreadCounts(diff.value?.files ?? [], t
 const shownClosed = ref(new Set<string>())
 const navigationVersions = ref<Record<string, number>>({})
 const currentThread = ref('')
+const scrollToThread = trackThreadViewport(currentThread)
 const navigationThreads = computed(() => {
   const files = diff.value?.files ?? []
   const order = new Map<string, number>()
@@ -439,7 +441,7 @@ async function navigateThread(direction: number) {
     await nextTick()
     target = find()
   }
-  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  if (target) scrollToThread(target)
 }
 function lineThreads(path: string, line: DiffLine) {
   return (commentThreadsByPath.value.get(path) ?? noCommentThreads).filter(thread => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line)
