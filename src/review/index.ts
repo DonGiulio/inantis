@@ -5,6 +5,7 @@ import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync,
 import { DatabaseSync } from 'node:sqlite';
 import { renderReview } from '../export/index.js';
 import { AppAggregateError, AppError } from '../locales/index.js';
+import { captureAnchor, locateAnchor, type Anchor } from './anchors.js';
 
 export interface Message {
   id: string;
@@ -24,10 +25,11 @@ export interface Thread {
   resolved: boolean;
   messages: Message[];
   stale?: boolean;
+  originalText?: string;
 }
 
 interface StoredThread extends Thread {
-  anchor?: { fileHash: string; lineText: string; rangeText?: string[] } | null;
+  anchor?: Anchor | null;
 }
 
 interface State {
@@ -179,6 +181,27 @@ export class ReviewStore {
     }, locale);
   }
 
+  move(id: string, location: { path: string; line: number; startLine?: number }, locale = 'en'): Thread {
+    return this.change(state => {
+      const thread = this.thread(state, id);
+      if (!thread.messages.some(message => message.published)) throw new AppError('threadNotPublished', { id });
+      if (thread.line === null) throw new AppError('cannotMoveGeneralThread');
+      const { path, line, startLine } = location;
+      if (typeof path !== 'string' || path.includes('\\') || /^[A-Za-z]:/.test(path) || path.split('/').some(part => !part || part === '.')) throw new AppError('invalidPath');
+      const file = this.fileContents(path);
+      const anchor = file && captureAnchor(file.contents, line, startLine === undefined ? line : startLine);
+      if (!file || !anchor) throw new AppError('invalidThreadDestination');
+      thread.path = file.path.split(sep).join('/');
+      thread.side = 'new';
+      thread.line = line;
+      if (startLine !== undefined && startLine !== line) thread.startLine = startLine;
+      else delete thread.startLine;
+      thread.anchor = anchor;
+      const { anchor: _anchor, ...moved } = thread;
+      return { ...moved, stale: false, messages: moved.messages.filter(message => message.published) };
+    }, locale);
+  }
+
   edit(id: string, messageId: string, body: string, locale = 'en'): Thread {
     return this.change((state) => {
       const thread = this.thread(state, id);
@@ -301,26 +324,22 @@ export class ReviewStore {
     return thread;
   }
 
-  private fileContents(path: string): Buffer | null {
-    if (isAbsolute(path)) return null;
+  private fileContents(path: string): { contents: Buffer; path: string } | null {
+    if (isAbsolute(path) || path.split(/[\\/]/).some(part => part === '..' || part.toLowerCase() === '.git')) return null;
     try {
-      const file = realpathSync(resolve(this.root, path));
+      const file = realpathSync.native(resolve(this.root, path));
       const withinRoot = relative(this.root, file);
       if (!withinRoot || withinRoot === '..' || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) return null;
-      return readFileSync(file);
+      if (withinRoot.split(sep).some(part => part.toLowerCase() === '.git') || !statSync(file).isFile()) return null;
+      return { contents: readFileSync(file), path: withinRoot };
     } catch {
       return null;
     }
   }
 
-  private capture(path: string, line: number, startLine = line): { fileHash: string; lineText: string; rangeText?: string[] } | null {
-    if (!Number.isSafeInteger(line) || !Number.isSafeInteger(startLine) || startLine < 1 || startLine > line) return null;
-    const contents = this.fileContents(path);
-    if (!contents) return null;
-    const lines = contents.toString('utf8').split('\n');
-    if (lines[lines.length - 1] === '') lines.pop();
-    if (line > lines.length) return null;
-    return { fileHash: createHash('sha256').update(contents).digest('hex'), lineText: lines[line - 1], ...(startLine < line ? { rangeText: lines.slice(startLine - 1, line) } : {}) };
+  private capture(path: string, line: number, startLine = line): Anchor | null {
+    const file = this.fileContents(path);
+    return file && captureAnchor(file.contents, line, startLine);
   }
 
   private view(thread: StoredThread): Thread {
@@ -328,22 +347,11 @@ export class ReviewStore {
     if (thread.side === 'old') return { ...result, stale: true };
     if (thread.line === null) return { ...result, stale: false };
     if (!anchor) return { ...result, stale: true };
-    const contents = this.fileContents(thread.path);
-    if (!contents) return { ...result, stale: true };
-    if (anchor.fileHash === createHash('sha256').update(contents).digest('hex')) return { ...result, stale: false };
-    const lines = contents.toString('utf8').split('\n');
-    if (lines[lines.length - 1] === '') lines.pop();
-    const target = thread.startLine === undefined ? [anchor.lineText] : anchor.rangeText;
-    if (!target?.length) return { ...result, stale: true };
-    let match = -1;
-    for (let i = 0; i <= lines.length - target.length; i++) {
-      if (target.every((text, offset) => lines[i + offset] === text)) {
-        if (match !== -1) return { ...result, stale: true };
-        match = i;
-      }
-    }
-    if (match === -1) return { ...result, stale: true };
-    return { ...result, ...(thread.startLine === undefined ? {} : { startLine: match + 1 }), line: match + target.length, stale: false };
+    const file = this.fileContents(thread.path);
+    const location = file && locateAnchor(file.contents, anchor, thread.line, thread.startLine);
+    if (!location) return { ...result, stale: true, originalText: anchor.rangeText?.join('\n') ?? anchor.lineText };
+    if (location.startLine === undefined) delete result.startLine;
+    return { ...result, ...location, stale: false };
   }
 
   private assertOpen(): void {

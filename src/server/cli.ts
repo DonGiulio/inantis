@@ -11,6 +11,12 @@ import { createServer } from './server.js';
 import { ReviewStore } from '../review/index.js';
 import { errorMessage, systemLocale, translate } from '../locales/index.js';
 
+function lineNumber(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error('Line numbers must be positive integers');
+  return Number(value);
+}
+
 const locale = systemLocale();
 const args = process.argv.slice(2);
 let commentsDir: string | undefined;
@@ -51,12 +57,7 @@ try {
           },
         });
         if (!values.message?.trim()) throw new Error('--message is required');
-        const number = (value: string | undefined): number | undefined => {
-          if (value === undefined) return undefined;
-          if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error('Line numbers must be positive integers');
-          return Number(value);
-        };
-        const line = number(values.line), startLine = number(values['start-line']);
+        const line = lineNumber(values.line), startLine = lineNumber(values['start-line']);
         if (values.general) {
           if (values.path !== undefined || line !== undefined || startLine !== undefined || values.side !== undefined) throw new Error('--general cannot be combined with a file location');
           console.log(JSON.stringify(store.createAsAgent({ path: '', line: null, side: 'new', body: values.message }, locale)));
@@ -68,11 +69,22 @@ try {
           if (side !== 'old' && side !== 'new') throw new Error('--side must be old or new');
           console.log(JSON.stringify(store.createAsAgent({ path, line, startLine, side, body: values.message }, locale)));
         }
+      } else if (args[1] === 'move') {
+        const id = args[2];
+        if (!id?.trim() || id.startsWith('-')) throw new Error('A thread ID is required');
+        const { values, tokens } = parseArgs({
+          args: args.slice(3), tokens: true,
+          options: { path: { type: 'string' }, line: { type: 'string' }, 'start-line': { type: 'string' } },
+        });
+        if (tokens.filter(token => token.kind === 'option').length !== Object.keys(values).length) throw new Error('Options must not be repeated');
+        const line = lineNumber(values.line);
+        if (!values.path || line === undefined) throw new Error('--path and --line are required');
+        console.log(JSON.stringify(store.move(id, { path: values.path, line, startLine: lineNumber(values['start-line']) }, locale)));
       } else if (args.length === 5 && args[1] === 'reply' && args[3] === '--message') {
         const thread = store.replyAsAgent(args[2], args[4], locale);
         console.log(JSON.stringify({ ...thread, messages: thread.messages.filter(message => message.published) }));
       } else {
-        throw new Error('Usage: comments list --unanswered --json | comments watch --json | comments create (--general | --path <file> --line <number> [--start-line <number>] [--side old|new]) --message <text> | comments reply <thread-id> --message <text>');
+        throw new Error('Usage: comments list --unanswered --json | comments watch --json | comments create (--general | --path <file> --line <number> [--start-line <number>] [--side old|new]) --message <text> | comments move <thread-id> --path <file> --line <number> [--start-line <number>] | comments reply <thread-id> --message <text>');
       }
     } finally { store.dispose(); }
   } else {

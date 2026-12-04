@@ -1,5 +1,11 @@
+<script lang="ts">
+type Draft = { reply: string; editing: string | null; editedBody: string }
+// ThreadView may be remounted in another row while the reviewer is typing.
+const unsent = new Map<string, Draft>()
+</script>
+
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { reactive, ref, toRefs, watch } from 'vue'
 import { t, formatDate } from './i18n'
 import { renderMarkdown } from './markdown'
 import type { Thread } from './types'
@@ -7,9 +13,13 @@ import type { Thread } from './types'
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ thread: Thread; compact?: boolean; collapseResolved?: boolean; showResolved?: boolean; showLocation?: boolean }>()
 const emit = defineEmits<{ changed: []; error: [message: string]; openFile: [path: string] }>()
-const reply = ref('')
-const editing = ref<string | null>(null)
-const editedBody = ref('')
+const id = props.thread.id
+const draft = unsent.get(id) ?? reactive<Draft>({ reply: '', editing: null, editedBody: '' })
+const { reply, editing, editedBody } = toRefs(draft)
+watch([reply, editing], () => {
+  if (reply.value || editing.value) unsent.set(id, draft)
+  else unsent.delete(id)
+}, { flush: 'sync' })
 const busy = ref(false)
 const expanded = ref(false)
 watch([() => props.thread.resolved, () => props.showResolved], ([resolved, showResolved]) => {
@@ -53,7 +63,10 @@ async function saveEdit(id: string) {
       <button v-if="(compact || collapseResolved) && thread.resolved" class="text-button" @click="expanded = false">{{ t('collapseDiscussion') }}</button>
     </div>
     <p v-if="thread.path" class="discussion-location"><button type="button" class="text-button" @click="emit('openFile', thread.path)">{{ thread.path }}</button><span v-if="thread.line !== null"> · {{ t(thread.side === 'old' ? 'oldLineLocation' : 'newLineLocation', { path: '', line: thread.line }).replace(' · ', '') }}</span></p>
-    <p v-if="thread.stale" class="stale-warning">{{ t('staleWarning') }}</p>
+    <div v-if="thread.stale" class="stale-warning">
+      {{ t(thread.originalText !== undefined ? 'originalCodeNotLocated' : 'staleWarning') }}
+      <pre v-if="thread.originalText !== undefined" class="original-code"><code>{{ thread.originalText }}</code></pre>
+    </div>
     <article v-for="message in thread.messages" :key="message.id" class="message" :class="{ 'message-draft': !message.published }">
       <div class="message-meta"><strong>{{ t(message.author === 'agent' ? 'agent' : 'reviewer') }}</strong><span v-if="!message.published" class="badge">{{ t('draft') }}</span><time :datetime="message.createdAt">{{ formatDate(message.createdAt) }}</time></div>
       <template v-if="!message.published && editing === message.id">

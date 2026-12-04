@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue'
 import { t } from './i18n'
 import ThreadView from './ThreadView.vue'
 import CodeText from './CodeText.vue'
@@ -15,7 +15,7 @@ import { findFolds } from './folding'
 import { inlineChanges } from './inline-diff'
 import { commentLineClasses } from './comment-highlights'
 import { restoreComparison, type ComparisonMode } from './comparison-state'
-import { parsePatch, parseExpandedPatch, type Diff, type DiffFile, type DiffLine, type Thread } from './types'
+import { parsePatch, parseExpandedPatch, revealContext, type Diff, type DiffFile, type DiffLine, type Thread } from './types'
 
 type Mode = ComparisonMode
 const mode = ref<Mode>('branch')
@@ -77,8 +77,7 @@ const closed = ref(false)
 const tourOpen = ref(false)
 function startTour() { view.value = 'changes'; tourOpen.value = true }
 let events: EventSource | undefined
-const contexts = ref(new Map<string, DiffLine[]>())
-const expandedGaps = ref(new Map<string, { top: number; bottom: number }>())
+const contexts = shallowReactive(new Map<string, DiffLine[]>())
 const loadingContext = ref(new Set<string>())
 let diffRequest: AbortController | undefined
 let requestVersion = 0
@@ -111,7 +110,7 @@ const noCommentThreads: Thread[] = []
 const commentThreadsByPath = computed(() => {
   const grouped = new Map<string, Thread[]>()
   for (const thread of threads.value) {
-    if (!thread.path || thread.line === null) continue
+    if (!thread.path || thread.line === null || (thread.stale && thread.side === 'new')) continue
     const fileThreads = grouped.get(thread.path) ?? []
     fileThreads.push(thread)
     grouped.set(thread.path, fileThreads)
@@ -134,11 +133,11 @@ const currentThreadIndex = computed(() => navigationThreads.value.findIndex(thre
 function unplacedFileThreads(file: DiffFile) {
   const lines = parsed.value.get(file.path) || []
   return threads.value.filter(thread => (thread.path === file.path || thread.path === file.oldPath) &&
-    !(thread.path === file.path && lines.some(line => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line)))
+    ((thread.stale && thread.side === 'new') || !(thread.path === file.path && lines.some(line => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line))))
 }
 function unplacedOpenedThreads(path: string, content: string) {
   const lineCount = content.split('\n').length
-  return threads.value.filter(thread => thread.path === path && (thread.side !== 'new' || thread.line === null || thread.line > lineCount))
+  return threads.value.filter(thread => thread.path === path && (thread.stale || thread.side !== 'new' || thread.line === null || thread.line > lineCount))
 }
 function toggleClosedThreads(file: DiffFile) {
   if (!shownClosed.value.delete(file.path)) {
@@ -173,16 +172,14 @@ function initialGaps(patch: string): DiffLine[] {
   result.push({ key: 'gap:tail', kind: 'gap', text: '' })
   return result
 }
+const initialLines = new WeakMap<DiffFile, DiffLine[]>()
 const parsed = computed(() => new Map((diff.value?.files || []).map(file => {
-  const lines = contexts.value.get(file.contextId) ?? initialGaps(file.patch || '')
-  return [file.path, lines.flatMap(line => {
-    if (line.kind !== 'gap' || !line.hiddenLines) return [line]
-    const progress = expandedGaps.value.get(`${file.contextId}:${line.key}`) ?? { top: 0, bottom: 0 }
-    const hidden = line.hiddenLines
-    const top = Math.min(progress.top, hidden.length)
-    const bottom = Math.min(progress.bottom, hidden.length - top)
-    return [...hidden.slice(0, top), ...(top + bottom < hidden.length ? [line] : []), ...hidden.slice(hidden.length - bottom)]
-  })]
+  let lines = contexts.get(file.contextId) ?? initialLines.get(file)
+  if (!lines) {
+    lines = initialGaps(file.patch || '')
+    initialLines.set(file, lines)
+  }
+  return [file.path, lines]
 })))
 const inlineByFile = computed(() => new Map([...parsed.value].map(([path, lines]) => [path, inlineChanges(lines)])))
 const openedLines = computed(() => openedFile.value?.content.split('\n') ?? [])
@@ -256,7 +253,7 @@ watch(() => [selectedText.value, diff.value?.root, ...(diff.value?.files.map(fil
 })
 async function expandGap(file: DiffFile, key: string, direction: 'top' | 'bottom' | 'all') {
   if (loadingContext.value.has(file.contextId)) return
-  let lines = contexts.value.get(file.contextId)
+  let lines = contexts.get(file.contextId)
   if (!lines) {
     loadingContext.value.add(file.contextId)
     try {
@@ -265,18 +262,10 @@ async function expandGap(file: DiffFile, key: string, direction: 'top' | 'bottom
       const data = await api<{ patch: string }>(`/api/diff/context?${query}`)
       if (!diff.value?.files.some(item => item.contextId === file.contextId)) return
       lines = parseExpandedPatch(file.patch, data.patch)
-      contexts.value.set(file.contextId, lines)
     } catch (e) { report(e); return }
     finally { loadingContext.value.delete(file.contextId) }
   }
-  const gap = key === 'gap:tail' ? (lines.at(-1)?.kind === 'gap' ? lines.at(-1) : undefined) : lines.find(line => line.key === key)
-  if (gap?.hiddenLines) {
-    const id = `${file.contextId}:${gap.key}`
-    const progress = expandedGaps.value.get(id) ?? { top: 0, bottom: 0 }
-    if (direction === 'all') progress.top = gap.hiddenLines.length
-    else progress[direction] += 20
-    expandedGaps.value.set(id, { ...progress })
-  }
+  contexts.set(file.contextId, revealContext(lines, key, direction))
 }
 function report(e: unknown) { error.value = e instanceof Error ? e.message : String(e) }
 async function loadDiff(initial = false) {
@@ -355,14 +344,32 @@ function changeMode() {
   loading.value = false
   if (mode.value !== 'ref') void loadDiff()
 }
+let threadsVersion = 0
+const readOpenedFile = (path: string) => api<{ content: string }>(`/api/file?${new URLSearchParams({ path })}`)
 async function loadThreads() {
-  try { threads.value = await api<Thread[]>('/api/threads') } catch (e) { report(e) }
+  const version = ++threadsVersion
+  const file = view.value === 'file' ? openedFile.value : null
+  try {
+    const [updated, current] = await Promise.all([
+      api<Thread[]>('/api/threads'),
+      file ? readOpenedFile(file.path).catch(e => {
+        if (version === threadsVersion && openedFile.value === file && view.value === 'file') report(e)
+        return null
+      }) : null,
+    ])
+    if (version !== threadsVersion) return
+    if (file && openedFile.value === file && view.value === 'file') {
+      if (!current) { openedFile.value = null; view.value = 'changes' }
+      else if (file.content !== current.content) { openedFile.value = { path: file.path, content: current.content }; closedOpenedFolds.value = new Set() }
+    }
+    threads.value = updated
+  } catch (e) { if (version === threadsVersion) report(e) }
 }
 function refresh() { if (mode.value !== 'ref' || reference.value.trim()) void loadDiff(); void loadThreads() }
 async function openFile(path = filePath.value.trim(), line?: number) {
   if (!path) return
   try {
-    const data = await api<{ content: string }>(`/api/file?${new URLSearchParams({ path })}`)
+    const data = await readOpenedFile(path)
     closedOpenedFolds.value = new Set()
     openedFile.value = { path, content: data.content }
     view.value = 'file'
@@ -435,7 +442,7 @@ async function navigateThread(direction: number) {
   target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 function lineThreads(path: string, line: DiffLine) {
-  return threads.value.filter(thread => thread.path === path && (thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line))
+  return (commentThreadsByPath.value.get(path) ?? noCommentThreads).filter(thread => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line)
 }
 type CommentSide = 'old' | 'new'
 const commentAnchor = ref<number | null>(null)
@@ -539,7 +546,7 @@ onMounted(async () => {
   await Promise.all([loadDiff(true), loadThreads()])
   if (saved.view === 'file' && saved.path) {
     try {
-      const data = await api<{ content: string }>(`/api/file?${new URLSearchParams({ path: saved.path })}`)
+      const data = await readOpenedFile(saved.path)
       openedFile.value = { path: saved.path, content: data.content }
       view.value = 'file'
     } catch (e) { report(e) }
@@ -608,7 +615,7 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
                 <button class="line-number comment-trigger" data-comment-side="new" :aria-label="t('commentOnLine', { line: index + 1 })" :aria-pressed="selectedComment(openedFile.path, index + 1, 'new')" title="Click to comment; Shift-click or drag to select a range" @pointerdown="startCommentDrag($event, openedFile.path, index + 1, 'new')" @pointermove="moveCommentDrag" @pointerup="endCommentDrag" @pointercancel="commentDrag = null" @click="beginComment(openedFile.path, index + 1, 'new', $event)">{{ index + 1 }}</button><CodeText :path="openedFile.path" :text="text" />
               </div>
               <div v-if="closedOpenedFolds.has(index) && openedFolds.has(index)" class="fold-summary">{{ t('hiddenFoldLines', { count: openedFolds.get(index)! - index }) }}</div>
-              <div class="line-threads"><ThreadView v-for="(thread, threadIndex) in threads.filter(t => t.path === openedFile?.path && t.side === 'new' && t.line === index + 1)" :key="thread.id" :thread="thread" :style="{ '--thread-index': threadIndex }" compact @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" /></div>
+              <div class="line-threads"><ThreadView v-for="(thread, threadIndex) in (commentThreadsByPath.get(openedFile.path) ?? noCommentThreads).filter(t => t.side === 'new' && t.line === index + 1)" :key="thread.id" :thread="thread" :style="{ '--thread-index': threadIndex }" compact @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" /></div>
               <form v-if="!commentDragging && composer?.path === openedFile.path && composer.side === 'new' && composer.line === index + 1" class="composer" @submit.prevent="saveComment()"><textarea v-focus v-model="comment" :aria-label="t('newComment')" :placeholder="t('writeComment')" rows="3"></textarea><div class="actions"><button class="primary" :disabled="busy || !comment.trim()">{{ t('addToReview') }}</button><button type="button" :disabled="busy || !comment.trim()" @click="saveComment(true)">{{ t('sendNow') }}</button><button type="button" :disabled="busy" @click="composer = null">{{ t('cancel') }}</button></div></form>
               </template>
             </template>
@@ -622,7 +629,7 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
           <ThreadView v-for="thread in unplacedFileThreads(file)" :key="thread.id" :thread="thread" show-location collapse-resolved :show-resolved="shownClosed.has(file.path)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
           <div v-if="!collapsed.has(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrap }" @pointercancel.capture="commentDragging = false">
             <p v-if="file.binary" class="empty">{{ t('binaryFile') }}</p><p v-else-if="!parsed.get(file.path)?.length" class="empty">{{ t('noTextDiff') }}</p>
-            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="threads" :show-resolved="shownClosed.has(file.path)" :wrap="wrap" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
+            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="commentThreadsByPath.get(file.path) ?? noCommentThreads" :show-resolved="shownClosed.has(file.path)" :wrap="wrap" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
             <div v-else class="unified-lines">
               <template v-for="(line, index) in parsed.get(file.path)" :key="line.key">
                 <template v-if="!hiddenFold(index, diffFolds.get(file.contextId) || new Map(), start => closedDiffFolds.get(file.contextId)?.has((parsed.get(file.path) || [])[start].key) ?? false)">

@@ -130,13 +130,7 @@ function counts(output: string): { additions: number; deletions: number; binary:
   return { additions: binary ? 0 : Number(match[1]), deletions: binary ? 0 : Number(match[2]), binary };
 }
 
-/**
- * Compare the selected base to the current working tree, including staged,
- * unstaged and non-ignored untracked files. Branch comparisons use the common
- * ancestor with the supplied or inferred target when it is still available.
- * Binary changes have zero line counts; their patches contain Git's marker.
- */
-export async function* streamDiff(root: string, mode: Mode, ref?: string): AsyncGenerator<DiffEvent> {
+async function resolveComparison(root: string, mode: Mode, ref?: string) {
   root = await repoRoot(root);
   const symbolic = await git(root, ['symbolic-ref', '--quiet', 'HEAD']);
   const branchRef = symbolic.code === 0 ? line(symbolic.stdout) : undefined;
@@ -190,23 +184,18 @@ export async function* streamDiff(root: string, mode: Mode, ref?: string): Async
     throw new AppError('unknownDiffMode', { mode });
   }
 
-  const tagsAt = async (revision: string) => (await run(root, ['tag', '--points-at', revision])).split('\n').filter(Boolean);
-  const [baseTags, headTags, baseRefsOutput] = await Promise.all([
-    baseIsEmpty ? [] : tagsAt(base),
-    head ? tagsAt(head) : [],
-    baseIsEmpty ? '' : run(root, ['for-each-ref', '--format=%(refname:short)', `--points-at=${base}`, 'refs/heads', 'refs/remotes']),
-  ]);
-  yield { type: 'metadata', root, branch, base, baseIsEmpty, baseLabel, baseRefs: baseRefsOutput.split('\n').filter(Boolean), baseTags, headTags };
+  return { root, head, branch, base, baseIsEmpty, baseLabel };
+}
 
-  const uncommittedPaths = new Set(head ? (await run(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', head, '--'])).split('\0') : []);
+type PatchFile = Omit<DiffFile, 'uncommitted'>;
+
+function contextId(base: string, path: string, oldPath: string | undefined, status: string, patch: string): string {
+  return createHash('sha256').update(JSON.stringify([base, path, oldPath, status, patch])).digest('hex');
+}
+
+async function trackedEntries(root: string, base: string, onlyPath?: string): Promise<RawEntry[]> {
   const raw = await run(root, ['diff', ...diffOptions, '--raw', '-z', base, '--']);
   const tokens = raw.split('\0');
-  const withContextId = (file: DiffFile): DiffFile => {
-    file.contextId = createHash('sha256')
-      .update(JSON.stringify([base, file.path, file.oldPath, file.status, file.patch]))
-      .digest('hex');
-    return file;
-  };
   const rawEntries: RawEntry[] = [];
   for (let i = 0; i < tokens.length && tokens[i];) {
     const header = tokens[i++];
@@ -217,47 +206,73 @@ export async function* streamDiff(root: string, mode: Mode, ref?: string): Async
     const renamed = status === 'R' || status === 'C';
     const path = renamed ? tokens[i++] : firstPath;
     if (path === undefined) throw new AppError('incompleteRawDiff');
-    rawEntries.push({ status, firstPath, path, renamed });
+    if (onlyPath === undefined || path === onlyPath) rawEntries.push({ status, firstPath, path, renamed });
   }
-  const trackedFile = async ({ status, firstPath, path, renamed }: RawEntry): Promise<DiffFile> => {
-    const pathspecs = (renamed ? [firstPath, path] : [path]).map((name) => `:(literal)${name}`);
-    const { stat, patch } = splitNumstatPatch(await run(root, ['diff', ...diffOptions, '-p', '--numstat', '-z', base, '--', ...pathspecs]));
-    return withContextId({ path, ...(renamed ? { oldPath: firstPath } : {}), status, ...counts(stat), patch, contextId: '', uncommitted: !head || uncommittedPaths.has(path) || (renamed && uncommittedPaths.has(firstPath)) });
-  };
-  for await (const file of mapOrdered(rawEntries, FILE_CONCURRENCY, trackedFile)) yield { type: 'file', file };
+  return rawEntries;
+}
 
-  const untrackedFile = async (path: string): Promise<DiffFile | undefined> => {
-    let linkTarget: string | undefined;
-    try {
-      const info = await lstat(join(root, path));
-      // Nested repositories appear as directories; they have no file diff to show.
-      if (info.isDirectory()) return undefined;
-      if (info.isSymbolicLink()) linkTarget = await readlink(join(root, path));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
-    }
-    if (linkTarget !== undefined) {
-      const lines = linkTarget.split('\n');
-      if (linkTarget.endsWith('\n')) lines.pop();
-      const quotedOld = JSON.stringify(`a/${path}`);
-      const quotedNew = JSON.stringify(`b/${path}`);
-      const patch = `diff --git ${quotedOld} ${quotedNew}\nnew file mode 120000\n--- /dev/null\n+++ ${quotedNew}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(value => `+${value}\n`).join('')}${linkTarget.endsWith('\n') ? '' : '\\ No newline at end of file\n'}`;
-      return withContextId({ path, status: 'A', additions: lines.length, deletions: 0, binary: false, patch, contextId: '', uncommitted: true });
-    }
-    // Prefixing ./ prevents a filename beginning with '-' from being an option.
-    const args = ['diff', '--no-index', '--no-ext-diff', '--no-textconv'];
-    const combined = await git(root, [...args, '-p', '--numstat', '-z', '--', '/dev/null', `./${path}`]);
-    if (combined.code > 1) {
-      const error = combined.stderr.trim();
-      throw error ? new Error(error) : new AppError('untrackedDiffFailed', { path });
-    }
-    const { stat, patch } = splitNumstatPatch(combined.stdout);
-    return withContextId({ path, status: 'A', ...counts(stat), patch, contextId: '', uncommitted: true });
-  };
+async function trackedFile(root: string, base: string, { status, firstPath, path, renamed }: RawEntry): Promise<PatchFile> {
+  const paths = (renamed ? [firstPath, path] : [path]).map(name => `:(literal)${name}`);
+  const { stat, patch } = splitNumstatPatch(await run(root, ['diff', ...diffOptions, '-p', '--numstat', '-z', base, '--', ...paths]));
+  const oldPath = renamed ? firstPath : undefined;
+  return { path, ...(renamed ? { oldPath } : {}), status, ...counts(stat), patch, contextId: contextId(base, path, oldPath, status, patch) };
+}
+
+async function untrackedFile(root: string, base: string, path: string): Promise<DiffFile | undefined> {
+  let linkTarget: string | undefined;
+  try {
+    const info = await lstat(join(root, path));
+    // Nested repositories appear as directories; they have no file diff to show.
+    if (info.isDirectory()) return undefined;
+    if (info.isSymbolicLink()) linkTarget = await readlink(join(root, path));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  if (linkTarget !== undefined) {
+    const lines = linkTarget.split('\n');
+    if (linkTarget.endsWith('\n')) lines.pop();
+    const quotedOld = JSON.stringify(`a/${path}`);
+    const quotedNew = JSON.stringify(`b/${path}`);
+    const patch = `diff --git ${quotedOld} ${quotedNew}\nnew file mode 120000\n--- /dev/null\n+++ ${quotedNew}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(value => `+${value}\n`).join('')}${linkTarget.endsWith('\n') ? '' : '\\ No newline at end of file\n'}`;
+    return { path, status: 'A', additions: lines.length, deletions: 0, binary: false, patch, contextId: contextId(base, path, undefined, 'A', patch), uncommitted: true };
+  }
+  // Prefixing ./ prevents a filename beginning with '-' from being an option.
+  const args = ['diff', '--no-index', '--no-ext-diff', '--no-textconv'];
+  const combined = await git(root, [...args, '-p', '--numstat', '-z', '--', '/dev/null', `./${path}`]);
+  if (combined.code > 1) {
+    const error = combined.stderr.trim();
+    throw error ? new Error(error) : new AppError('untrackedDiffFailed', { path });
+  }
+  const { stat, patch } = splitNumstatPatch(combined.stdout);
+  return { path, status: 'A', ...counts(stat), patch, contextId: contextId(base, path, undefined, 'A', patch), uncommitted: true };
+}
+
+/**
+ * Compare the selected base to the current working tree, including staged,
+ * unstaged and non-ignored untracked files. Branch comparisons use the common
+ * ancestor with the supplied or inferred target when it is still available.
+ * Binary changes have zero line counts; their patches contain Git's marker.
+ */
+export async function* streamDiff(cwd: string, mode: Mode, ref?: string): AsyncGenerator<DiffEvent> {
+  const { root, head, branch, base, baseIsEmpty, baseLabel } = await resolveComparison(cwd, mode, ref);
+  const tagsAt = async (revision: string) => (await run(root, ['tag', '--points-at', revision])).split('\n').filter(Boolean);
+  const [baseTags, headTags, baseRefsOutput] = await Promise.all([
+    baseIsEmpty ? [] : tagsAt(base),
+    head ? tagsAt(head) : [],
+    baseIsEmpty ? '' : run(root, ['for-each-ref', '--format=%(refname:short)', `--points-at=${base}`, 'refs/heads', 'refs/remotes']),
+  ]);
+  yield { type: 'metadata', root, branch, base, baseIsEmpty, baseLabel, baseRefs: baseRefsOutput.split('\n').filter(Boolean), baseTags, headTags };
+
+  const uncommittedPaths = new Set(head ? (await run(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', head, '--'])).split('\0') : []);
+  const rawEntries = await trackedEntries(root, base);
+  for await (const file of mapOrdered(rawEntries, FILE_CONCURRENCY, async entry => Object.assign(await trackedFile(root, base, entry), {
+    uncommitted: !head || uncommittedPaths.has(entry.path) || (entry.renamed && uncommittedPaths.has(entry.firstPath)),
+  }))) yield { type: 'file', file };
+
   const untracked = await run(root, ['ls-files', '--others', '--exclude-standard', '-z']);
   const untrackedPaths = untracked.split('\0').filter(Boolean);
-  for await (const file of mapOrdered(untrackedPaths, FILE_CONCURRENCY, untrackedFile)) {
+  for await (const file of mapOrdered(untrackedPaths, FILE_CONCURRENCY, path => untrackedFile(root, base, path))) {
     if (file) yield { type: 'file', file };
   }
 }
@@ -277,19 +292,29 @@ export async function getDiff(root: string, mode: Mode, ref?: string): Promise<D
   return { ...metadata, files };
 }
 
+async function contextSnapshot(cwd: string, mode: Mode, ref: string | undefined, path: string, id: string) {
+  const { root, base } = await resolveComparison(cwd, mode, ref);
+  // Detect renames across the comparison, but only generate a patch for the requested file.
+  const [entry] = await trackedEntries(root, base, path);
+  let file: PatchFile | undefined;
+  if (entry) file = await trackedFile(root, base, entry);
+  else if (await run(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', `:(literal)${path}`]) === path + '\0') {
+    file = await untrackedFile(root, base, path);
+  }
+  if (!file || file.contextId !== id) throw Object.assign(new Error('Diff changed while loading context'), { statusCode: 409 });
+  return { root, base, file, tracked: !!entry };
+}
+
 /** Load full context only if the comparison still matches the displayed patch. */
 export async function getDiffContext(root: string, mode: Mode, ref: string | undefined, path: string, id: string): Promise<string> {
-  const before = await getDiff(root, mode, ref);
-  const file = before.files.find(item => item.path === path);
-  if (!file || file.contextId !== id) throw Object.assign(new Error('Diff changed while loading context'), { statusCode: 409 });
+  const { root: repo, base, file, tracked } = await contextSnapshot(root, mode, ref, path, id);
 
   let patch = '';
   let failure: unknown;
   try {
-    const tracked = await git(before.root, ['ls-files', '--error-unmatch', '--', `:(literal)${path}`]);
-    if (tracked.code === 0 || file.status !== 'A') {
+    if (tracked) {
       const paths = (file.oldPath ? [file.oldPath, file.path] : [file.path]).map(name => `:(literal)${name}`);
-      patch = await run(before.root, ['diff', ...diffOptions, '--unified=1000000000', before.base, '--', ...paths]);
+      patch = await run(repo, ['diff', ...diffOptions, '--unified=1000000000', base, '--', ...paths]);
     } else {
       // An untracked addition has no omitted context: its patch already contains every line.
       patch = file.patch;
@@ -297,7 +322,7 @@ export async function getDiffContext(root: string, mode: Mode, ref: string | und
     // A pure rename or mode-only change has no textual hunk, even with full
     // context. Its unchanged content is still available for expansion.
     if (!file.binary && (file.status === 'R' || file.status === 'M') && !/^@@ /m.test(patch)) {
-      const content = await run(before.root, ['show', '--no-textconv', `${before.base}:${file.oldPath ?? file.path}`]);
+      const content = await run(repo, ['show', '--no-textconv', `${base}:${file.oldPath ?? file.path}`]);
       if (!content.includes('\0')) {
         const lines = content ? content.split('\n') : [];
         if (lines[lines.length - 1] === '') lines.pop();
@@ -308,8 +333,7 @@ export async function getDiffContext(root: string, mode: Mode, ref: string | und
     failure = error;
   }
 
-  const after = await getDiff(root, mode, ref);
-  if (after.files.find(item => item.path === path)?.contextId !== id) throw Object.assign(new Error('Diff changed while loading context'), { statusCode: 409 });
+  await contextSnapshot(root, mode, ref, path, id);
   if (failure) throw failure;
   return patch;
 }

@@ -38,6 +38,7 @@ export interface Thread {
   side: 'old' | 'new'
   resolved: boolean
   stale?: boolean
+  originalText?: string
   messages: Message[]
 }
 
@@ -48,6 +49,7 @@ export interface DiffLine {
   oldLine?: number
   newLine?: number
   hiddenLines?: DiffLine[]
+  hunkKey?: string
 }
 
 export function parsePatch(patch: string): DiffLine[] {
@@ -82,8 +84,10 @@ export function parseExpandedPatch(patch: string, fullPatch: string): DiffLine[]
   const visible = parsePatch(patch)
   const full = parsePatch(fullPatch)
   const identity = (line: DiffLine) => `${line.kind}:${line.oldLine ?? ''}:${line.newLine ?? ''}`
+  let lastHunk: DiffLine | undefined
   const positions = new Map<string, number>()
   for (const [index, line] of visible.entries()) {
+    if (line.kind === 'hunk') lastHunk = line
     if (line.kind === 'context' || line.kind === 'addition' || line.kind === 'deletion') {
       positions.set(identity(line), index)
     }
@@ -101,18 +105,37 @@ export function parseExpandedPatch(patch: string, fullPatch: string): DiffLine[]
     if (position === undefined) continue
     const index = position > 0 && visible[position - 1].kind === 'hunk' ? position - 1 : position
     const first = hidden[0]
-    const gap: DiffLine = { key: `gap:${first.oldLine}:${first.newLine}`, kind: 'gap', text: '', hiddenLines: hidden }
+    const gap: DiffLine = { key: `gap:${first.oldLine}:${first.newLine}`, kind: 'gap', text: '', hiddenLines: hidden, hunkKey: visible[index].kind === 'hunk' ? visible[index].key : undefined }
     insertions.set(index, [...(insertions.get(index) || []), gap])
     hidden = []
   }
   if (hidden.length) {
     const first = hidden[0]
-    insertions.set(visible.length, [{ key: `gap:${first.oldLine}:${first.newLine}`, kind: 'gap', text: '', hiddenLines: hidden }])
+    insertions.set(visible.length, [{ key: `gap:${first.oldLine}:${first.newLine}`, kind: 'gap', text: '', hiddenLines: hidden, hunkKey: lastHunk?.key }])
   }
   const result: DiffLine[] = []
   for (let index = 0; index <= visible.length; index++) {
     result.push(...(insertions.get(index) || []))
     if (index < visible.length) result.push(visible[index])
+  }
+  return result
+}
+
+/** Reveal one range and drop its now-outdated @@ header, leaving unrelated hunks intact. */
+export function revealContext(lines: DiffLine[], key: string, direction: 'top' | 'bottom' | 'all'): DiffLine[] {
+  const gap = key === 'gap:tail' ? lines.at(-1) : lines.find(line => line.key === key)
+  const hidden = gap?.hiddenLines
+  if (!gap || !hidden?.length) return lines
+  const partial = direction !== 'all' && hidden.length > 20
+  const start = partial && direction === 'bottom' ? hidden.length - 20 : 0
+  const end = partial && direction === 'top' ? 20 : hidden.length
+  const result: DiffLine[] = []
+  for (const line of lines) {
+    if (line === gap) {
+      if (start) result.push({ ...gap, hiddenLines: hidden.slice(0, start) })
+      for (let i = start; i < end; i++) result.push(hidden[i])
+      if (end < hidden.length) result.push({ ...gap, hiddenLines: hidden.slice(end) })
+    } else if (line.key !== gap.hunkKey) result.push(line)
   }
   return result
 }

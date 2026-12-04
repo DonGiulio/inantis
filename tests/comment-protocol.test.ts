@@ -197,6 +197,84 @@ test('CLI creates agent findings on a line and as general discussions', () => {
   } finally { store.dispose(); rmSync(root, { recursive: true, force: true }); rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('CLI moves a published discussion to a renamed file without changing history or exposing drafts', () => {
+  const root = mkdtempSync(join(tmpdir(), 'review-move-cli-'));
+  const directory = mkdtempSync(join(tmpdir(), 'review-move-output-'));
+  execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' });
+  const store = new ReviewStore(root, directory);
+  const cli = fileURLToPath(new URL('../src/server/cli.ts', import.meta.url));
+  const move = (...args: string[]) => execFileSync(process.execPath, ['--import', import.meta.resolve('tsx'), cli, '--comments-dir', directory, 'comments', 'move', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    writeFileSync(join(root, 'old.ts'), 'one\ntwo\nthree\n');
+    const { id } = store.create({ path: 'old.ts', line: 1, side: 'old', body: 'question' });
+    store.publish(id);
+    store.reply(id, 'private draft');
+    const history = store.list()[0].messages;
+    renameSync(join(root, 'old.ts'), join(root, 'new.ts'));
+    const range = JSON.parse(move(id, '--path', 'new.ts', '--start-line', '2', '--line', '3'));
+    assert.deepEqual([range.id, range.path, range.startLine, range.line, range.side], [id, 'new.ts', 2, 3, 'new']);
+    assert.deepEqual(range.messages, [history[0]]);
+    const single = JSON.parse(move(id, '--path', 'new.ts', '--line', '1'));
+    assert.equal(single.startLine, undefined);
+    assert.equal(single.line, 1);
+    assert.deepEqual(store.unanswered(), [single]);
+    assert.deepEqual(store.list()[0].messages, history);
+    const markdown = readFileSync(store.markdownPath(), 'utf8');
+    assert.match(markdown, /new\.ts/);
+    assert.match(markdown, /question/);
+    assert.doesNotMatch(markdown, /old\.ts|private draft/);
+
+    for (const flags of [['--line', '1e0'], ['--line', '1', '--line', '2'], ['--line', '1', '--side', 'old'], [], ['--line', '2', 'extra']]) {
+      assert.throws(() => move(id, '--path', 'new.ts', ...flags));
+    }
+    assert.deepEqual(store.list()[0], { ...single, messages: history });
+  } finally { store.dispose(); rmSync(root, { recursive: true, force: true }); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('HTTP move rejects unsafe destinations without changing a published discussion', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'review-move-api-'));
+  const store = new ReviewStore(root);
+  const app = await createServer(root);
+  const outside = mkdtempSync(join(tmpdir(), 'review-move-outside-'));
+  const patch = (id: string, payload: Record<string, unknown>, origin = 'http://localhost:80') =>
+    app.inject({ method: 'PATCH', url: `/api/threads/${id}/location`, headers: { origin }, payload });
+  try {
+    writeFileSync(join(root, 'file.ts'), 'first\nsecond\n');
+    const { id } = store.create({ path: 'file.ts', line: 1, side: 'new', body: 'feedback' });
+    const target = { path: 'file.ts', line: 2 };
+    assert.equal((await patch(id, target)).statusCode, 400);
+    const general = store.createAsAgent({ path: '', line: null, side: 'new', body: 'general' });
+    assert.equal((await patch(general.id, target)).statusCode, 400);
+    store.publish(id);
+    store.reply(id, 'secret');
+    store.replyAsAgent(id, 'answer');
+    store.resolve(id, true);
+    const before = store.list();
+    const markdown = readFileSync(store.markdownPath(), 'utf8');
+    assert.equal((await patch(id, target, 'https://other.example')).statusCode, 403);
+    writeFileSync(join(outside, 'outside.txt'), 'not part of the repository\n');
+    symlinkSync(join(outside, 'outside.txt'), join(root, 'outside-link'));
+    mkdirSync(join(root, '.git'));
+    writeFileSync(join(root, '.git', 'config'), 'private config\n');
+    symlinkSync(join(root, '.git', 'config'), join(root, 'metadata-link'));
+    writeFileSync(join(root, 'binary'), Buffer.from([0, 10]));
+    for (const invalid of [{ path: '../file.ts' }, { path: join(root, 'file.ts') }, { path: '.git/config' }, { path: 'metadata-link' }, { path: 'outside-link' }, { path: 'binary' }, { path: 'missing' }, { line: 100 }, { line: '2' }, { line: 1, startLine: 2 }]) {
+      const response = await patch(id, { ...target, ...invalid });
+      assert.equal(response.statusCode, 400, JSON.stringify(invalid));
+      assert.ok(response.json().error);
+    }
+    assert.deepEqual(store.list(), before);
+    assert.equal(readFileSync(store.markdownPath(), 'utf8'), markdown);
+    symlinkSync(join(root, 'file.ts'), join(root, 'alias.ts'));
+    const result = await patch(id, { path: 'alias.ts', startLine: 1, line: 2 });
+    assert.equal(result.statusCode, 200);
+    const moved = result.json();
+    assert.deepEqual([moved.id, moved.path, moved.startLine, moved.line, moved.resolved], [id, 'file.ts', 1, 2, true]);
+    assert.deepEqual(moved.messages, before.find(thread => thread.id === id)!.messages.filter(message => message.published));
+    assert.deepEqual(store.unanswered(), []);
+  } finally { await app.close(); store.dispose(); rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
+});
+
 test('CLI watch wakes on a published reviewer message, excluding drafts', { timeout: 10000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'review-watch-'));
   const directory = mkdtempSync(join(tmpdir(), 'review-watch-output-'));

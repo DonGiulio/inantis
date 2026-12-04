@@ -20,6 +20,8 @@ const english = {
   publishedMessageImmutable: 'Published messages cannot be edited or deleted',
   threadNotFound: 'Thread not found: {id}',
   threadNotPublished: 'Thread has no published messages: {id}',
+  cannotMoveGeneralThread: 'Only line discussions can be moved',
+  invalidThreadDestination: 'Cannot move discussion: destination file or line range is invalid',
   invalidMessage: 'Message must not be empty',
   reviewClosed: 'Review is closed',
   reviewInactive: 'Review is no longer active',

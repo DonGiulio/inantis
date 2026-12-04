@@ -11,6 +11,7 @@ export const en = {
   commentNavigation: 'Navigate discussions', previousComment: 'Previous discussion', nextComment: 'Next discussion',
   commentsLabel: 'comments', selectionLabel: 'selection',
   openThreads: { one: '{count} open thread', other: '{count} open threads' },
+  originalCodeNotLocated: 'Original code could not be located.',
   showClosedThreads: { one: 'Show {count} closed thread in {path}', other: 'Show {count} closed threads in {path}' },
   hideClosedThreads: { one: 'Hide {count} closed thread in {path}', other: 'Hide {count} closed threads in {path}' },
   markReviewed: 'Mark file reviewed', markUnreviewed: 'Mark file unreviewed',

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createServer } from '../src/server/server.js';
-import { parseExpandedPatch } from '../src/web/types.js';
+import { parseExpandedPatch, revealContext } from '../src/web/types.js';
 
 test('omitted context retains both line numbers above, between, and below hunks', () => {
   const patch = `@@ -3,3 +3,4 @@
@@ -49,6 +49,26 @@ test('omitted context retains both line numbers above, between, and below hunks'
   assert.equal(lines[0].kind, 'gap');
   assert.equal(lines[lines.length - 1].kind, 'gap');
   assert.equal(lines[lines.findIndex(line => line.text === '@@ -9,3 +10,3 @@') - 1].kind, 'gap');
+});
+
+test('expanding a gap removes only its hunk header and keeps the remaining lines expandable', () => {
+  const first = '@@ -2 +2 @@', second = '@@ -66 +66 @@';
+  const patch = `${first}\n-old2\n+new2\n${second}\n-old66\n+new66\n`;
+  const content = Array.from({ length: 70 }, (_, i) => {
+    const n = i + 1;
+    return n === 2 || n === 66 ? `-old${n}\n+new${n}` : ` line ${n}`;
+  });
+  const lines = parseExpandedPatch(patch, `@@ -1,70 +1,70 @@\n${content.join('\n')}\n`);
+  const key = 'gap:3:3';
+  const above = revealContext(lines, key, 'top');
+  assert.deepEqual(above.filter(line => line.kind === 'hunk').map(line => line.text), [first]);
+  assert.equal(above.find(line => line.key === key)?.hiddenLines?.[0].newLine, 23);
+  const both = revealContext(above, key, 'bottom');
+  assert.equal(both.find(line => line.key === key)?.hiddenLines?.at(-1)?.newLine, 45);
+  const complete = revealContext(both, key, 'all');
+  assert.deepEqual(complete.filter(line => line.kind === 'gap').map(line => line.key), ['gap:1:1', 'gap:67:67']);
+  assert.deepEqual(complete.flatMap(line => line.newLine ?? []), Array.from({ length: 65 }, (_, i) => i + 2));
+  assert.deepEqual(revealContext(lines, 'gap:tail', 'all').filter(line => line.kind === 'hunk').map(line => line.text), [first]);
 });
 
 test('context endpoint uses the selected base and the paths from the actual diff', async () => {

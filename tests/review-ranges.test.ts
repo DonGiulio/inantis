@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ReviewStore } from '../src/review/index.js';
+import { captureAnchor, locateAnchor } from '../src/review/anchors.js';
 
 test('normalizes, persists and exports multiline ranges while retaining drafts', () => {
   const root = mkdtempSync(join(tmpdir(), 'review-range-'));
@@ -28,7 +29,9 @@ test('normalizes, persists and exports multiline ranges while retaining drafts',
     store.publish(draft.id);
     assert.match(readFileSync(store.markdownPath(), 'utf8'), /"code\.ts":2\n/);
     writeFileSync(join(root, 'code.ts'), 'one\nchanged\nthree\nfour\n');
-    assert.equal(store.list()[1].stale, true);
+    assert.equal(store.list()[1].stale, false);
+    assert.equal(store.list()[1].startLine, 2);
+    assert.equal(store.list()[1].line, 4);
   } finally { store.dispose(); rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -60,15 +63,37 @@ test('legacy single-line anchors remain valid and old-side ranges remain stale',
       const row = db.prepare('SELECT threads FROM review WHERE singleton = 1').get() as { threads: string };
       const threads = JSON.parse(row.threads);
       delete threads[0].startLine;
+      threads[0].anchor = { fileHash: threads[0].anchor.fileHash, lineText: 'two' };
       db.prepare('UPDATE review SET threads = ? WHERE singleton = 1').run(JSON.stringify(threads));
     } finally { db.close(); }
     store = new ReviewStore(root);
     assert.equal(store.list()[0].stale, false);
     assert.equal(store.list()[0].messages[0].body, 'legacy');
+    writeFileSync(join(root, 'code.ts'), 'intro\none\ntwo\nthree\n');
+    assert.equal(store.list()[0].line, 3);
+    writeFileSync(join(root, 'code.ts'), 'one\ntwo\nthree\ntwo\n');
+    assert.equal(store.list()[0].stale, true);
+    writeFileSync(join(root, 'code.ts'), 'one\nchanged\nthree\n');
+    assert.equal(store.list()[0].stale, true);
     const old = store.create({ path: 'code.ts', line: 3, startLine: 1, side: 'old', body: 'old range' });
     assert.equal(old.stale, true);
     assert.equal(old.startLine, 1);
   } finally { store.dispose(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('resizes an edited range only within identifiable surviving boundaries', () => {
+  const original = Buffer.from('before\ncheck(input)\nwrite(input)\nafter\n');
+  const anchor = captureAnchor(original, 3, 2)!;
+  assert.deepEqual(locateAnchor(Buffer.from('intro\nbefore\nread(value)\ncheck(value)\nwrite(value)\nafter\n'), anchor, 3, 2), { startLine: 3, line: 5 });
+  assert.deepEqual(locateAnchor(Buffer.from('before\nprocess(value)\nafter\n'), anchor, 3, 2), { line: 2 });
+  assert.equal(locateAnchor(Buffer.from('before\nafter\n'), anchor, 3, 2), null);
+  assert.equal(locateAnchor(Buffer.from('before\nreplacement\nunrelated\n'), anchor, 3, 2), null);
+});
+
+test('keeps an intact range narrow when new lines are inserted at its boundaries', () => {
+  const original = Buffer.from('before\nfirst\nsecond\nafter\n');
+  const anchor = captureAnchor(original, 3, 2)!;
+  assert.deepEqual(locateAnchor(Buffer.from('before\nintro\nfirst\nsecond\noutro\nafter\n'), anchor, 3, 2), { startLine: 3, line: 4 });
 });
 
 test('marks agent findings stale when no valid new-side anchor can be captured', () => {

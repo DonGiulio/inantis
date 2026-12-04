@@ -134,6 +134,12 @@ export async function createServer(root: string, commentsDir?: string) {
   app.get('/api/review/unanswered', async () => ({ instance, root: canonicalRoot, threads: store.unanswered() }));
   app.post('/api/threads', async request => { const result = store.create(request.body as Parameters<typeof store.create>[0], resolveLocale(request.headers['accept-language'])); notify(); return result; });
   app.post('/api/threads/:id/replies', async request => { const { id } = request.params as { id: string }; const { body, published } = request.body as { body: string; published?: boolean }; const result = store.reply(id, body, resolveLocale(request.headers['accept-language']), published); notify(); return result; });
+  app.patch('/api/threads/:id/location', async request => {
+    const { id } = request.params as { id: string };
+    const result = store.move(id, request.body as Parameters<typeof store.move>[1], resolveLocale(request.headers['accept-language']));
+    notify();
+    return result;
+  });
   app.patch('/api/threads/:id/messages/:messageId', async request => { const { id, messageId } = request.params as { id: string; messageId: string }; const { body } = request.body as { body: string }; const result = store.edit(id, messageId, body, resolveLocale(request.headers['accept-language'])); notify(); return result; });
   app.delete('/api/threads/:id/messages/:messageId', async request => { const { id, messageId } = request.params as { id: string; messageId: string }; store.remove(id, messageId, resolveLocale(request.headers['accept-language'])); notify(); return { ok: true }; });
   app.post('/api/threads/:id/messages/:messageId/publish', async request => { const { id, messageId } = request.params as { id: string; messageId: string }; const result = store.publishMessage(id, messageId, resolveLocale(request.headers['accept-language'])); notify(); return result; });
