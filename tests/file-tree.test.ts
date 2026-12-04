@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileTreeRows } from '../src/web/file-tree'
+import { fileTreeRows, visibleTreeRows } from '../src/web/file-tree'
 import type { DiffFile } from '../src/web/types'
 
 function outline(paths: string[]) {
@@ -28,4 +28,17 @@ test('keeps branching ancestors and compacts only within each filtered branch', 
     [2, 'x.js', 'src/c/x.js'],
   ])
   assert.deepEqual(outline(paths.slice(1)), [[0, 'src/c', 'src/c'], [1, 'x.js', 'src/c/x.js']])
+})
+
+test('collapsing a compact path hides only its descendants and preserves nested disclosure', () => {
+  const rows = fileTreeRows(['bin/data/a', 'bin/data/other/b', 'bin/data2/c'].map(path => ({
+    path, status: 'A', additions: 1, deletions: 0, binary: false, patch: '', contextId: 'v1', uncommitted: true,
+  })))
+  const closed = new Set(['bin/data/other', 'bin/data'])
+  const labels = () => visibleTreeRows(rows, closed).map(row => row.label)
+  assert.deepEqual(labels(), ['bin', 'data', 'data2', 'c'])
+  closed.delete('bin/data')
+  assert.deepEqual(labels(), ['bin', 'data', 'a', 'other', 'data2', 'c'])
+  closed.clear()
+  assert.deepEqual(labels(), ['bin', 'data', 'a', 'other', 'b', 'data2', 'c'])
 })

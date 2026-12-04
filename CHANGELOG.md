@@ -6,7 +6,7 @@
 - Load diffs faster: up to 8 files are read concurrently and still listed in order (about 5x faster on a 260-file repository).
 - Read each file's patch and line counts with one Git call instead of two.
 - See open threads per file and click the resolved count in parentheses to show or hide those conversations in the diff.
-- Browse changed files in a nested directory tree with compact paths for unbranched folders.
+- Browse changed files in a compact directory tree. Click a folder icon to collapse or expand just that branch.
 - Keep Windows review sessions associated with the same repository when its path is written differently.
 - Follow the video tutorials in the README to get started with reviews.
 

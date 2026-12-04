@@ -42,3 +42,13 @@ export function fileTreeRows(files: readonly DiffFile[]): TreeRow[] {
   visit(root, '', 0)
   return rows
 }
+
+export function visibleTreeRows(rows: TreeRow[], collapsed: ReadonlySet<string>): TreeRow[] {
+  if (!collapsed.size) return rows
+  let hiddenBelow = Infinity
+  return rows.filter(row => {
+    if (row.depth > hiddenBelow) return false
+    hiddenBelow = row.kind === 'directory' && collapsed.has(row.path) ? row.depth : Infinity
+    return true
+  })
+}

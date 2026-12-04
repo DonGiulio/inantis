@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
 import FileIcon from './FileIcon.vue'
 import SidebarFileRow from './SidebarFileRow.vue'
-import { fileTreeRows } from './file-tree'
+import { fileTreeRows, visibleTreeRows } from './file-tree'
 import { t } from './i18n'
 import type { DiffFile } from './types'
 
@@ -16,7 +16,12 @@ const props = defineProps<{
   shownClosed: Set<string>
 }>()
 const emit = defineEmits<{ jump: [path: string]; toggleClosed: [file: DiffFile] }>()
-const rows = computed(() => props.tree ? fileTreeRows(props.files) : props.files.map(file => ({
+const collapsed = reactive(new Set<string>())
+function toggleDirectory(path: string) {
+  if (!collapsed.delete(path)) collapsed.add(path)
+}
+const treeRows = computed(() => fileTreeRows(props.files))
+const rows = computed(() => props.tree ? visibleTreeRows(treeRows.value, collapsed) : props.files.map(file => ({
   kind: 'file' as const, file, label: file.path, depth: 0,
 })))
 </script>
@@ -25,9 +30,10 @@ const rows = computed(() => props.tree ? fileTreeRows(props.files) : props.files
   <nav class="sidebar-files" :aria-label="t('changedFiles')">
     <div class="file-rows">
       <template v-for="row in rows" :key="row.kind === 'directory' ? `dir:${row.path}` : `file:${row.file.path}`">
-        <div v-if="row.kind === 'directory'" class="directory" :style="{ '--depth': row.depth }" :title="row.path">
+        <button v-if="row.kind === 'directory'" type="button" class="directory" :style="{ '--depth': row.depth }"
+          :title="row.path" :aria-label="row.path" :aria-expanded="!collapsed.has(row.path)" @click="toggleDirectory(row.path)">
           <FileIcon directory /><span class="directory-prefix">{{ row.label.slice(0, -16) }}</span><span class="directory-suffix"><bdi dir="ltr">{{ row.label.slice(-16) }}{{ row.depth ? '/' : '' }}</bdi></span>
-        </div>
+        </button>
         <SidebarFileRow v-else :file="row.file" :label="row.label" :style="{ '--depth': row.depth }"
           :active="activeFile === row.file.path" :reviewed="reviewed[row.file.path] === row.file.contextId"
           :occurrences="Object.hasOwn(selectionCounts, row.file.path) ? selectionCounts[row.file.path] : 0"
