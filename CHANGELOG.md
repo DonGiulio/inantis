@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 - Skip untracked nested Git repositories instead of failing the diff with "Unexpected git numstat output".
 - Load diffs faster: up to 8 files are read concurrently and still listed in order (about 5x faster on a 260-file repository).
 - Read each file's patch and line counts with one Git call instead of two.
 - See open threads per file and click the resolved count in parentheses to show or hide those conversations in the diff.
 - Browse changed files in a nested directory tree with compact paths for unbranched folders.
+- Keep Windows review sessions associated with the same repository when its path is written differently.
+- Follow the video tutorials in the README to get started with reviews.
 
 ## 0.1.3
 
