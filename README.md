@@ -52,6 +52,8 @@ For Codex, refresh the marketplace with `codex plugin marketplace upgrade inanti
 4. Choose **Add to review** to save a draft or **Send now** to publish a comment. You can send an individual draft later; **Complete review** publishes all drafts.
 5. Use the `comments` arrows to navigate discussions. As you scroll, the counter follows the thread nearest the center of the screen and remembers the last one when none are visible. Opening a thread makes it current. Each file in the sidebar shows its open thread count; replies do not increase it. Click the gray count in parentheses to show or hide that file’s resolved discussions in the diff. Open **Discussions** to read the agent's replies and manage conversations.
 
+Use the gutter arrow to fold a recognized code block, including multiline Ruby methods in `.rb` files. For any language, select code text across consecutive rows and choose **Collapse selection**. Click the hidden-line count to expand them again. In side-by-side view, both columns fold together. A changed file diff reopens manual folds.
+
 ![The discussions view with a reviewer comment and agent reply](assets/screenshots/discussions.png)
 
 To set the target branch when starting Inantis, add `--base origin/main` to the command. The reference can also be a tag or commit.

@@ -1,3 +1,5 @@
+import { rubyFolds } from './rubyFolding.js';
+
 type LexState = { quote: string; blockComment: boolean };
 
 // Replace non-code characters with spaces while preserving character positions.
@@ -119,5 +121,6 @@ function pythonFolds(lines: string[]): Map<number, number> {
 
 /** Returns zero-based fold starts and inclusive ends for the supplied lines. */
 export function findFolds(lines: string[], path: string): Map<number, number> {
+  if (/\.rb$/i.test(path)) return rubyFolds(lines);
   return /\.(?:py|pyw|pyi)$/i.test(path) ? pythonFolds(lines) : braceFolds(lines);
 }

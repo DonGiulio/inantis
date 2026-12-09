@@ -15,6 +15,7 @@ const emit = defineEmits<{ selection: [text: string] }>()
 watch(query, text => emit('selection', text))
 const current = ref(0)
 const total = ref(0)
+const canCollapse = ref(false)
 const rectangles = ref<{ left: number; top: number; width: number; height: number; active: boolean }[]>([])
 let matches: Range[][] = []
 let observer: MutationObserver | undefined
@@ -24,6 +25,54 @@ let frame = 0
 function codeFor(node: Node | null): HTMLElement | null {
   const element = node instanceof Element ? node : node?.parentElement
   return element?.closest<HTMLElement>(selector) ?? null
+}
+
+// Walk the rendered rows, but compare their original indices: a closed fold
+// removes rows from the DOM without making its two neighbours consecutive.
+function selectedFoldRows(keys?: string[]): HTMLElement | null {
+  const selection = document.getSelection()
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null
+  const range = selection.getRangeAt(0)
+  const start = codeFor(range.startContainer)
+  const end = codeFor(range.endContainer)
+  const rowSelector = '.code-row, .split-row'
+  const first = start?.closest<HTMLElement>(rowSelector)
+  const last = end?.closest<HTMLElement>(rowSelector)
+  if (!first || !last || !end || first === last || first.parentElement !== last.parentElement) return null
+  const region = first.closest('[data-manual-fold-region]')
+  if (!region || last.closest('[data-manual-fold-region]') !== region) return null
+
+  const text = document.createTreeWalker(end, NodeFilter.SHOW_TEXT)
+  let firstText: Text | null
+  do { firstText = text.nextNode() as Text | null } while (firstText && !firstText.length)
+  const includeLast = firstText !== null && range.comparePoint(firstText, 1) === 0
+  let count = 0
+  let expected = Number(first.dataset.foldIndex)
+  for (let row: Element | null = first; row; row = row.nextElementSibling) {
+    if (row.matches('.split-header, .fold-summary')) return null
+    if (!row.matches(rowSelector)) continue // Inline discussions and composers are not code rows.
+    const key = row.getAttribute('data-fold-key')
+    const index = row.getAttribute('data-fold-index')
+    if (key === null || !index || !Number.isSafeInteger(expected) || Number(index) !== expected ||
+        row.checkVisibility?.() === false || row.closest('[hidden]')) return null
+    if (row !== last || includeLast) {
+      count++
+      keys?.push(key)
+    }
+    if (row === last) return count >= 2 ? first : null
+    expected++
+  }
+  return null
+}
+
+function collapseSelection() {
+  const keys: string[] = []
+  const first = selectedFoldRows(keys)
+  if (!first) { canCollapse.value = false; return }
+  first.dispatchEvent(new CustomEvent('collapse-selection', { bubbles: true, detail: keys }))
+  document.getSelection()?.removeAllRanges()
+  selectedCode = null
+  query.value = ''
 }
 
 function rangeAt(nodes: Text[], start: number, end: number): Range | null {
@@ -163,7 +212,10 @@ function draw() {
 }
 
 function schedule(scan = false) {
-  if (scan) findMatches()
+  if (scan) {
+    canCollapse.value = !!selectedFoldRows()
+    findMatches()
+  }
   if (!frame) frame = requestAnimationFrame(draw)
 }
 
@@ -236,7 +288,7 @@ onMounted(() => {
   observer = new MutationObserver(records => {
     if (records.some(record => !host.value?.contains(record.target))) schedule(true)
   })
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributeFilter: ['data-fold-index', 'data-fold-key', 'data-manual-fold-region', 'hidden'] })
   selectionChanged()
 })
 
@@ -252,11 +304,14 @@ onBeforeUnmount(() => {
 <template>
   <div ref="host" class="selection-search">
     <div v-for="(rect, index) in rectangles" :key="index" class="selection-mark" :class="{ active: rect.active }" :style="{ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }" aria-hidden="true"></div>
-    <div v-if="total" class="selection-controls" role="group" aria-label="Selection occurrences" @mousedown.prevent>
+    <div v-if="total || canCollapse" class="selection-controls" role="group" :aria-label="t('selectionLabel')" @mousedown.prevent>
       <small>{{ t('selectionLabel') }}</small>
-      <span aria-live="polite">{{ props.labels.count.replace('{current}', String(current + 1)).replace('{total}', String(total)) }}</span>
-      <button type="button" :aria-label="props.labels.previous" :title="props.labels.previous" @click="navigate(-1)">↑</button>
-      <button type="button" :aria-label="props.labels.next" :title="props.labels.next" @click="navigate(1)">↓</button>
+      <template v-if="total">
+        <span aria-live="polite">{{ props.labels.count.replace('{current}', String(current + 1)).replace('{total}', String(total)) }}</span>
+        <button type="button" :aria-label="props.labels.previous" :title="props.labels.previous" @click="navigate(-1)">↑</button>
+        <button type="button" :aria-label="props.labels.next" :title="props.labels.next" @click="navigate(1)">↓</button>
+      </template>
+      <button v-if="canCollapse" type="button" @click="collapseSelection">{{ t('collapseSelection') }}</button>
     </div>
   </div>
 </template>
@@ -266,4 +321,5 @@ onBeforeUnmount(() => {
 .selection-mark.active { background: rgba(255, 145, 0, .5); outline: 1px solid rgba(180, 95, 0, .8); }
 .selection-controls { position: fixed; right: 1rem; bottom: 1rem; z-index: 21; display: flex; align-items: center; gap: .35rem; padding: .4rem .55rem; border: 1px solid #999; border-radius: .4rem; background: Canvas; color: CanvasText; box-shadow: 0 2px 8px #0003; }
 .selection-controls button { min-width: 2rem; min-height: 2rem; cursor: pointer; }
+:global(.selection-search:has(.selection-controls) + .comment-navigation) { bottom: 4.75rem; }
 </style>

@@ -4,6 +4,7 @@ import { t } from './i18n'
 import CodeText from './CodeText.vue'
 import ThreadView from './ThreadView.vue'
 import ContextGap from './ContextGap.vue'
+import ManualFoldRegion from './ManualFoldRegion.vue'
 import { findFolds } from './folding'
 import { commentLineClasses } from './comment-highlights'
 import type { ChangeRange } from './inline-diff'
@@ -208,10 +209,13 @@ async function save(published = false) {
 </script>
 <template>
   <div ref="view" :class="['split-view', { 'wrap-lines': wrap }]" :style="{ '--split-offset': `${scrollOffset}px` }" @wheel="scrollOnWheel" @pointercancel.capture="draggingRange = false">
+    <ManualFoldRegion v-slot="manual" :reset-on="navigationVersion" @change="observeContent">
     <template v-for="(row, index) in rows" :key="row.key">
       <template v-if="!hidden(index)">
+      <button v-if="manual.count(row.key)" type="button" class="fold-summary manual-fold" aria-expanded="false" @click="manual.expand(row.key)">▸ {{ t('hiddenFoldLines', { count: manual.count(row.key) }) }}</button>
+      <template v-else-if="!manual.hidden(row.key)">
       <div v-if="row.header" :class="['split-header', row.header.kind]"><ContextGap v-if="row.header.kind === 'gap'" @expand="emit('expand', { key: row.header!.key, direction: $event })" /><template v-else>{{ row.header.text }}</template></div>
-      <div v-else class="split-row">
+      <div v-else class="split-row" :data-fold-key="row.key" :data-fold-index="index">
         <button v-if="folds.has(index)" type="button" class="fold-toggle split-fold-toggle" :aria-expanded="!closedFolds.has(row.key)" :aria-label="t(closedFolds.has(row.key) ? 'expandFold' : 'collapseFold', { line: row.new?.newLine ?? row.old?.oldLine ?? 0 })" @click="toggleFold(row.key)">{{ closedFolds.has(row.key) ? '▸' : '▾' }}</button>
         <div :class="['split-cell', row.old?.kind || 'blank', { 'range-selected': selected(row.old?.oldLine, 'old') }, commentLineClasses(commentThreads, row.old?.oldLine)]" data-side="old" :data-line="row.old?.oldLine"><button class="line-number comment-trigger" :disabled="row.old?.oldLine === undefined" :aria-label="row.old?.oldLine === undefined ? t('noOldLine') : t('commentOnOldLine', { line: row.old.oldLine })" :aria-pressed="selected(row.old?.oldLine, 'old')" title="Click to comment; Shift-click or drag to select a range" @pointerdown="startDrag($event, row.old?.oldLine, 'old')" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="drag = null" @click="begin(row.old?.oldLine, 'old', $event)">{{ row.old?.oldLine }}</button><span class="sign">{{ row.old?.kind === 'deletion' ? '−' : '' }}</span><CodeText v-if="row.old" :path="path" :text="row.old.text" :changes="inlineChanges?.get(row.old.key)" /></div>
         <div :class="['split-cell', row.new?.kind || 'blank', { 'range-selected': selected(row.new?.newLine, 'new') }, commentLineClasses(commentThreads, undefined, row.new?.newLine)]" data-side="new" :data-line="row.new?.newLine"><button class="line-number comment-trigger" :disabled="row.new?.newLine === undefined" :aria-label="row.new?.newLine === undefined ? t('noNewLine') : t('commentOnNewLine', { line: row.new.newLine })" :aria-pressed="selected(row.new?.newLine, 'new')" title="Click to comment; Shift-click or drag to select a range" @pointerdown="startDrag($event, row.new?.newLine, 'new')" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="drag = null" @click="begin(row.new?.newLine, 'new', $event)">{{ row.new?.newLine }}</button><span class="sign">{{ row.new?.kind === 'addition' ? '+' : '' }}</span><CodeText v-if="row.new" :path="path" :text="row.new.text" :changes="inlineChanges?.get(row.new.key)" /></div>
@@ -224,7 +228,9 @@ async function save(published = false) {
       </div>
       <form v-if="composing(row)" class="composer" @submit.prevent="save()"><textarea v-focus v-model="body" :aria-label="t('newComment')" :placeholder="t('writeComment')" rows="3"></textarea><div class="actions"><button class="primary" :disabled="busy || !body.trim()">{{ t('addToReview') }}</button><button type="button" :disabled="busy || !body.trim()" @click="save(true)">{{ t('sendNow') }}</button><button type="button" :disabled="busy" @click="composer = null">{{ t('cancel') }}</button></div></form>
       </template>
+      </template>
     </template>
+    </ManualFoldRegion>
     <div v-if="!wrap" ref="scrollbar" class="split-scrollbar" @scroll="scrollOffset = ($event.target as HTMLElement).scrollLeft"><div :style="{ width: `calc(100% + ${scrollRange}px)` }"></div></div>
   </div>
 </template>

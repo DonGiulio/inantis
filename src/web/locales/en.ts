@@ -7,6 +7,7 @@ export const en = {
   wrapLines: 'Wrap lines',
   expandContext: 'Expand hidden lines',
   expandFold: 'Expand code starting at line {line}', collapseFold: 'Collapse code starting at line {line}', hiddenFoldLines: { one: '{count} line hidden', other: '{count} lines hidden' },
+  collapseSelection: 'Collapse selection',
   selectionOccurrences: { one: '{count} occurrence in file', other: '{count} occurrences in file' },
   commentNavigation: 'Navigate discussions', previousComment: 'Previous discussion', nextComment: 'Next discussion',
   commentsLabel: 'comments', selectionLabel: 'selection',

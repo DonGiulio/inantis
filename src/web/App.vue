@@ -5,6 +5,7 @@ import ThreadView from './ThreadView.vue'
 import CodeText from './CodeText.vue'
 import SplitDiff from './SplitDiff.vue'
 import SelectionSearch from './SelectionSearch.vue'
+import ManualFoldRegion from './ManualFoldRegion.vue'
 import IgnoreWarning from './IgnoreWarning.vue'
 import ContextGap from './ContextGap.vue'
 import FileIcon from './FileIcon.vue'
@@ -613,10 +614,12 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
         <section v-if="view === 'file' && openedFile" id="opened-file" class="file-card">
           <div class="file-header"><FileIcon :path="openedFile.path" /><strong>{{ openedFile.path }}</strong><button @click="openedFile = null; view = 'changes'">{{ t('closeFile') }}</button></div>
           <ThreadView v-for="thread in unplacedOpenedThreads(openedFile.path, openedFile.content)" :key="thread.id" :thread="thread" show-location @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
-          <div class="diff-scroll" @pointercancel.capture="commentDragging = false">
+          <ManualFoldRegion v-slot="manual" class="diff-scroll" :reset-on="openedFile" @pointercancel.capture="commentDragging = false">
             <template v-for="(text, index) in openedLines" :key="index">
               <template v-if="!hiddenFold(index, openedFolds, start => closedOpenedFolds.has(start))">
-              <div :id="`opened-line-${index + 1}`" class="code-row context" :class="[{ 'range-selected': selectedComment(openedFile.path, index + 1, 'new') }, commentLineClasses(commentThreadsByPath.get(openedFile.path) ?? noCommentThreads, undefined, index + 1)]" :data-comment-path="openedFile.path" :data-new-line="index + 1">
+              <button v-if="manual.count(String(index))" type="button" class="fold-summary manual-fold" aria-expanded="false" @click="manual.expand(String(index))">▸ {{ t('hiddenFoldLines', { count: manual.count(String(index)) }) }}</button>
+              <template v-else-if="!manual.hidden(String(index))">
+              <div :id="`opened-line-${index + 1}`" class="code-row context" :data-fold-key="index" :data-fold-index="index" :class="[{ 'range-selected': selectedComment(openedFile.path, index + 1, 'new') }, commentLineClasses(commentThreadsByPath.get(openedFile.path) ?? noCommentThreads, undefined, index + 1)]" :data-comment-path="openedFile.path" :data-new-line="index + 1">
                 <button v-if="openedFolds.has(index)" type="button" class="fold-toggle" :aria-expanded="!closedOpenedFolds.has(index)" :aria-label="t(closedOpenedFolds.has(index) ? 'expandFold' : 'collapseFold', { line: index + 1 })" @click="toggleFold(closedOpenedFolds, index)">{{ closedOpenedFolds.has(index) ? '▸' : '▾' }}</button><span v-else class="fold-spacer"></span>
                 <button class="line-number comment-trigger" data-comment-side="new" :aria-label="t('commentOnLine', { line: index + 1 })" :aria-pressed="selectedComment(openedFile.path, index + 1, 'new')" title="Click to comment; Shift-click or drag to select a range" @pointerdown="startCommentDrag($event, openedFile.path, index + 1, 'new')" @pointermove="moveCommentDrag" @pointerup="endCommentDrag" @pointercancel="commentDrag = null" @click="beginComment(openedFile.path, index + 1, 'new', $event)">{{ index + 1 }}</button><CodeText :path="openedFile.path" :text="text" />
               </div>
@@ -624,8 +627,9 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
               <div class="line-threads"><ThreadView v-for="(thread, threadIndex) in (commentThreadsByPath.get(openedFile.path) ?? noCommentThreads).filter(t => t.side === 'new' && t.line === index + 1)" :key="thread.id" :thread="thread" :style="{ '--thread-index': threadIndex }" compact @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" /></div>
               <form v-if="!commentDragging && composer?.path === openedFile.path && composer.side === 'new' && composer.line === index + 1" class="composer" @submit.prevent="saveComment()"><textarea v-focus v-model="comment" :aria-label="t('newComment')" :placeholder="t('writeComment')" rows="3"></textarea><div class="actions"><button class="primary" :disabled="busy || !comment.trim()">{{ t('addToReview') }}</button><button type="button" :disabled="busy || !comment.trim()" @click="saveComment(true)">{{ t('sendNow') }}</button><button type="button" :disabled="busy" @click="composer = null">{{ t('cancel') }}</button></div></form>
               </template>
+              </template>
             </template>
-          </div>
+          </ManualFoldRegion>
         </section>
         <template v-if="view === 'changes'">
         <p v-if="loading && !diff" class="empty">{{ t('loadingChanges') }}</p><p v-else-if="diff && !diff.files.length" class="empty">{{ t('noChanges') }}</p>
@@ -641,10 +645,12 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
           <div v-if="!collapsed.has(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrappedPaths.has(file.path) }" @pointercancel.capture="commentDragging = false">
             <p v-if="file.binary" class="empty">{{ t('binaryFile') }}</p><p v-else-if="!parsed.get(file.path)?.length" class="empty">{{ t('noTextDiff') }}</p>
             <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="commentThreadsByPath.get(file.path) ?? noCommentThreads" :show-resolved="shownClosed.has(file.path)" :wrap="wrappedPaths.has(file.path)" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
-            <div v-else class="unified-lines">
+            <ManualFoldRegion v-else :key="`unified:${file.contextId}`" v-slot="manual" class="unified-lines" :reset-on="navigationVersions[file.path]">
               <template v-for="(line, index) in parsed.get(file.path)" :key="line.key">
                 <template v-if="!hiddenFold(index, diffFolds.get(file.contextId) || new Map(), start => closedDiffFolds.get(file.contextId)?.has((parsed.get(file.path) || [])[start].key) ?? false)">
-                <div :class="['code-row', line.kind, { 'range-selected': selectedComment(file.path, line.oldLine, 'old') || selectedComment(file.path, line.newLine, 'new') }, commentLineClasses(commentThreadsByPath.get(file.path) ?? noCommentThreads, line.oldLine, line.newLine)]" :data-comment-path="file.path" :data-old-line="line.oldLine" :data-new-line="line.newLine">
+                <button v-if="manual.count(line.key)" type="button" class="fold-summary manual-fold" aria-expanded="false" @click="manual.expand(line.key)">▸ {{ t('hiddenFoldLines', { count: manual.count(line.key) }) }}</button>
+                <template v-else-if="!manual.hidden(line.key)">
+                <div :class="['code-row', line.kind, { 'range-selected': selectedComment(file.path, line.oldLine, 'old') || selectedComment(file.path, line.newLine, 'new') }, commentLineClasses(commentThreadsByPath.get(file.path) ?? noCommentThreads, line.oldLine, line.newLine)]" :data-fold-key="line.oldLine || line.newLine ? line.key : undefined" :data-fold-index="line.oldLine || line.newLine ? index : undefined" :data-comment-path="file.path" :data-old-line="line.oldLine" :data-new-line="line.newLine">
                   <ContextGap v-if="line.kind === 'gap'" :busy="loadingContext.has(file.contextId)" @expand="expandGap(file, line.key, $event)" />
                   <template v-else-if="line.kind === 'hunk' || line.kind === 'meta'"><span class="gutter"></span><code>{{ line.text }}</code></template>
                   <template v-else>
@@ -658,8 +664,9 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
                 <div class="line-threads"><ThreadView v-for="(thread, index) in lineThreads(file.path, line)" :key="thread.id" :thread="thread" :style="{ '--thread-index': index }" compact :show-resolved="shownClosed.has(file.path)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" /></div>
                 <form v-if="isComposer(file.path, line)" class="composer" @submit.prevent="saveComment()"><textarea v-focus v-model="comment" :aria-label="t('newComment')" :placeholder="t('writeComment')" rows="3"></textarea><div class="actions"><button class="primary" :disabled="busy || !comment.trim()">{{ t('addToReview') }}</button><button type="button" :disabled="busy || !comment.trim()" @click="saveComment(true)">{{ t('sendNow') }}</button><button type="button" :disabled="busy" @click="composer = null">{{ t('cancel') }}</button></div></form>
                 </template>
+                </template>
               </template>
-            </div>
+            </ManualFoldRegion>
           </div>
         </section>
         <section v-if="orphanedThreads.length" class="file-card">
