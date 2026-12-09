@@ -31,7 +31,11 @@ const selectionFiles = new Map<string, string>()
 let selectionRequest = 0
 const tree = ref(true)
 const split = ref(false)
-const wrap = ref(false)
+const wrappedPaths = shallowReactive(new Set<string>())
+function toggleWrap(path: string) {
+  if (wrappedPaths.has(path)) wrappedPaths.delete(path)
+  else wrappedPaths.add(path)
+}
 const sidebarWidth = ref(260)
 let sidebarDrag: { pointerId: number; x: number; width: number } | null = null
 function resizeSidebar(width: number) {
@@ -84,7 +88,7 @@ let diffRequest: AbortController | undefined
 let requestVersion = 0
 const stateKey = 'agentic-review-view'
 function saveView() {
-  sessionStorage.setItem(stateKey, JSON.stringify({ split: split.value, wrap: wrap.value, tree: tree.value, sidebarWidth: sidebarWidth.value, view: view.value, path: openedFile.value?.path, mode: mode.value, reference: reference.value, launchBase, scrollX: window.scrollX, scrollY: window.scrollY }))
+  sessionStorage.setItem(stateKey, JSON.stringify({ split: split.value, wrappedPaths: [...wrappedPaths], tree: tree.value, sidebarWidth: sidebarWidth.value, view: view.value, path: openedFile.value?.path, mode: mode.value, reference: reference.value, launchBase, scrollX: window.scrollX, scrollY: window.scrollY }))
 }
 
 const filteredFiles = computed(() => (diff.value?.files || []).filter(file => file.path.toLowerCase().includes(search.value.toLowerCase())))
@@ -531,13 +535,13 @@ async function closeReview(keep: boolean) {
   } catch (e) { report(e) } finally { busy.value = false }
 }
 onMounted(async () => {
-  let saved: { split?: boolean; wrap?: boolean; tree?: boolean; sidebarWidth?: number; view?: 'changes' | 'discussions' | 'file'; path?: string; mode?: Mode; reference?: string; launchBase?: string | null; scrollX?: number; scrollY?: number } = {}
+  let saved: { split?: boolean; wrappedPaths?: string[]; tree?: boolean; sidebarWidth?: number; view?: 'changes' | 'discussions' | 'file'; path?: string; mode?: Mode; reference?: string; launchBase?: string | null; scrollX?: number; scrollY?: number } = {}
   try { saved = JSON.parse(sessionStorage.getItem(stateKey) || '{}') } catch { /* Ignore invalid saved state. */ }
   const comparison = restoreComparison(saved, launchBase)
   mode.value = comparison.mode
   reference.value = comparison.reference
   split.value = saved.split === true
-  wrap.value = saved.wrap === true
+  if (Array.isArray(saved.wrappedPaths)) for (const path of saved.wrappedPaths) wrappedPaths.add(path)
   tree.value = saved.tree !== false
   if (typeof saved.sidebarWidth === 'number' && Number.isFinite(saved.sidebarWidth)) resizeSidebar(saved.sidebarWidth)
   window.addEventListener('resize', clampSidebar)
@@ -592,7 +596,7 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
     <div v-if="comparisonWarning" class="error" role="status"><span>{{ comparisonWarning }}</span><button :aria-label="t('dismissMessage')" @click="comparisonWarning = ''">×</button></div>
     <div v-show="view === 'changes'" class="toolbar">
       <form class="comparison" @submit.prevent="loadDiff()"><label for="mode">{{ t('compare') }}</label><select id="mode" v-model="mode" @change="changeMode"><option value="working">{{ t('localChanges') }}</option><option value="upstream">{{ t('unpushedChanges') }}</option><option value="branch">{{ t('sinceBranch') }}</option><option value="ref">{{ t('fromReference') }}</option></select><template v-if="mode === 'ref' || mode === 'branch'"><label class="sr-only" for="reference">{{ t('gitReference') }}</label><input id="reference" v-model="reference" :placeholder="t('referencePlaceholder')" :required="mode === 'ref'"><button>{{ t('compare') }}</button></template></form>
-      <div class="summary"><span>{{ t('filesCount', { count: diff?.files.length || 0 }) }}</span> <b class="added">+{{ totals.additions }}</b> <b class="removed">−{{ totals.deletions }}</b><div class="view-switch" :aria-label="t('diffView')"><button :class="{ selected: !split }" :aria-pressed="!split" @click="split = false">{{ t('unified') }}</button><button :class="{ selected: split }" :aria-pressed="split" @click="split = true">{{ t('sideBySide') }}</button></div><button :class="{ selected: wrap }" :aria-pressed="wrap" @click="wrap = !wrap">{{ t('wrapLines') }}</button><button :disabled="loading" :aria-label="t('refreshChanges')" :title="t('refreshChanges')" @click="refresh">↻</button></div>
+      <div class="summary"><span>{{ t('filesCount', { count: diff?.files.length || 0 }) }}</span> <b class="added">+{{ totals.additions }}</b> <b class="removed">−{{ totals.deletions }}</b><div class="view-switch" :aria-label="t('diffView')"><button :class="{ selected: !split }" :aria-pressed="!split" @click="split = false">{{ t('unified') }}</button><button :class="{ selected: split }" :aria-pressed="split" @click="split = true">{{ t('sideBySide') }}</button></div><button :disabled="loading" :aria-label="t('refreshChanges')" :title="t('refreshChanges')" @click="refresh">↻</button></div>
     </div>
     <div class="layout" :class="{ 'full-width': view !== 'changes' }" :style="{ '--sidebar-width': `${sidebarWidth}px` }">
       <aside v-if="view === 'changes'" class="sidebar" :aria-label="t('fileNavigation')">
@@ -627,11 +631,16 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
         <p v-if="loading && !diff" class="empty">{{ t('loadingChanges') }}</p><p v-else-if="diff && !diff.files.length" class="empty">{{ t('noChanges') }}</p>
         <section v-for="file in filteredFiles" :id="`file-${file.path}`" :key="file.path" class="file-card" :data-diff-path="file.path">
           <div v-if="file.uncommitted" class="uncommitted-indicator">{{ t('uncommitted') }}</div>
-          <div class="file-header"><button class="collapse" :aria-expanded="!collapsed.has(file.path)" :aria-label="t(collapsed.has(file.path) ? 'expandFile' : 'collapseFile', { path: file.path })" @click="toggle(file.path)">{{ collapsed.has(file.path) ? '›' : '⌄' }}</button><FileIcon :path="file.path" /><strong>{{ file.path }}</strong><span v-if="file.oldPath" class="muted">{{ t('fromPath', { path: file.oldPath }) }}</span><span class="status">{{ file.status }}</span><span class="file-actions"><button v-if="!file.binary && file.status !== 'D'" class="file-action" :aria-label="t('openFullFile')" :title="t('openFullFile')" @click="openFile(file.path)">▤</button><button class="file-action" :aria-pressed="reviewed[file.path] === file.contextId" :aria-label="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" :title="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" @click="toggleReviewed(file)">{{ reviewed[file.path] === file.contextId ? '✓' : '○' }}</button></span><span class="file-header-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span></div>
+          <div class="file-header"><button class="collapse" :aria-expanded="!collapsed.has(file.path)" :aria-label="t(collapsed.has(file.path) ? 'expandFile' : 'collapseFile', { path: file.path })" @click="toggle(file.path)">{{ collapsed.has(file.path) ? '›' : '⌄' }}</button><FileIcon :path="file.path" /><strong>{{ file.path }}</strong><span v-if="file.oldPath" class="muted">{{ t('fromPath', { path: file.oldPath }) }}</span><span class="status">{{ file.status }}</span>
+            <span class="file-actions">
+              <button v-if="!file.binary && parsed.get(file.path)?.length" class="file-action" :aria-pressed="wrappedPaths.has(file.path)" @click="toggleWrap(file.path)">{{ t('wrapLines') }}</button>
+              <button v-if="!file.binary && file.status !== 'D'" class="file-action" :aria-label="t('openFullFile')" :title="t('openFullFile')" @click="openFile(file.path)">▤</button>
+              <button class="file-action" :aria-pressed="reviewed[file.path] === file.contextId" :aria-label="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" :title="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" @click="toggleReviewed(file)">{{ reviewed[file.path] === file.contextId ? '✓' : '○' }}</button>
+            </span><span class="file-header-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span></div>
           <ThreadView v-for="thread in unplacedFileThreads(file)" :key="thread.id" :thread="thread" show-location collapse-resolved :show-resolved="shownClosed.has(file.path)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
-          <div v-if="!collapsed.has(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrap }" @pointercancel.capture="commentDragging = false">
+          <div v-if="!collapsed.has(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrappedPaths.has(file.path) }" @pointercancel.capture="commentDragging = false">
             <p v-if="file.binary" class="empty">{{ t('binaryFile') }}</p><p v-else-if="!parsed.get(file.path)?.length" class="empty">{{ t('noTextDiff') }}</p>
-            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="commentThreadsByPath.get(file.path) ?? noCommentThreads" :show-resolved="shownClosed.has(file.path)" :wrap="wrap" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
+            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="commentThreadsByPath.get(file.path) ?? noCommentThreads" :show-resolved="shownClosed.has(file.path)" :wrap="wrappedPaths.has(file.path)" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
             <div v-else class="unified-lines">
               <template v-for="(line, index) in parsed.get(file.path)" :key="line.key">
                 <template v-if="!hiddenFold(index, diffFolds.get(file.contextId) || new Map(), start => closedDiffFolds.get(file.contextId)?.has((parsed.get(file.path) || [])[start].key) ?? false)">
