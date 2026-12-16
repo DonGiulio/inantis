@@ -12,7 +12,7 @@ import type { Thread } from './types'
 import { threadViewport } from './thread-viewport'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ thread: Thread; compact?: boolean; collapseResolved?: boolean; showResolved?: boolean; showLocation?: boolean }>()
+const props = defineProps<{ thread: Thread; compact?: boolean; showResolved?: boolean; showLocation?: boolean }>()
 const emit = defineEmits<{ changed: []; error: [message: string]; openFile: [path: string] }>()
 const id = props.thread.id
 const vThreadCard = inject(threadViewport)!
@@ -56,13 +56,13 @@ async function saveEdit(id: string) {
   <button v-if="compact && thread.resolved" v-bind="$attrs" type="button" class="resolved-thread-icon"
     :aria-expanded="expanded" :aria-label="t(expanded ? 'collapseDiscussion' : 'expandResolvedDiscussion')" :title="t(expanded ? 'collapseDiscussion' : 'expandResolvedDiscussion')"
     @click="expanded = !expanded">✓</button>
-  <button v-else-if="collapseResolved && thread.resolved && !expanded" class="resolved-thread-summary" :aria-label="t('expandResolvedDiscussion')" aria-expanded="false" @click="expanded = true"><span class="resolved">✓ {{ t('resolved') }}</span><span v-if="thread.path" class="resolved-thread-location">{{ thread.path }}<template v-if="thread.line !== null">:{{ thread.startLine !== undefined ? `${thread.startLine}–` : '' }}{{ thread.line }}</template></span><span class="resolved-thread-preview">{{ thread.messages[0]?.body }}</span><span aria-hidden="true">▾</span></button>
-  <section v-if="!thread.resolved || expanded || (!compact && !collapseResolved)" v-thread-card class="thread" :data-thread-id="thread.resolved ? undefined : thread.id" :aria-label="!thread.path ? t('generalDiscussion') : thread.startLine !== undefined ? `Discussion on lines ${thread.startLine}–${thread.line}` : t('discussionOnLine', { line: thread.line ?? '' })">
+  <button v-else-if="thread.resolved && !expanded" class="resolved-thread-summary" :aria-label="t('expandResolvedDiscussion')" aria-expanded="false" @click="expanded = true"><span class="resolved">✓ {{ t('resolved') }}</span><span v-if="thread.path" class="resolved-thread-location">{{ thread.path }}<template v-if="thread.line !== null">:{{ thread.startLine !== undefined ? `${thread.startLine}–` : '' }}{{ thread.line }}</template></span><span class="resolved-thread-preview">{{ thread.messages[0]?.body }}</span><span aria-hidden="true">▾</span></button>
+  <section v-if="!thread.resolved || expanded" v-thread-card class="thread" :data-thread-id="thread.resolved ? undefined : thread.id" :aria-label="!thread.path ? t('generalDiscussion') : thread.startLine !== undefined ? `Discussion on lines ${thread.startLine}–${thread.line}` : t('discussionOnLine', { line: thread.line ?? '' })">
     <div class="thread-heading">
       <span v-if="thread.startLine !== undefined">Lines {{ thread.startLine }}–{{ thread.line }}</span>
       <strong>{{ t('discussion') }} <span v-if="thread.resolved" class="resolved">{{ t('resolved') }}</span></strong>
       <button class="text-button" :disabled="busy" @click="request(`${base()}/resolve`, 'POST', { resolved: !thread.resolved })">{{ t(thread.resolved ? 'reopen' : 'resolve') }}</button>
-      <button v-if="(compact || collapseResolved) && thread.resolved" class="text-button" @click="expanded = false">{{ t('collapseDiscussion') }}</button>
+      <button v-if="thread.resolved" class="text-button" @click="expanded = false">{{ t('collapseDiscussion') }}</button>
     </div>
     <p v-if="thread.path" class="discussion-location"><button type="button" class="text-button" @click="emit('openFile', thread.path)">{{ thread.path }}</button><span v-if="thread.line !== null"> · {{ t(thread.side === 'old' ? 'oldLineLocation' : 'newLineLocation', { path: '', line: thread.line }).replace(' · ', '') }}</span></p>
     <div v-if="thread.stale" class="stale-warning">
