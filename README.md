@@ -64,7 +64,7 @@ Select **?** in the header for a guided tour. To start with the tour open, add `
 
 ### Review a pull request locally
 
-[Watch the pull request review tutorial](assets/videos/review-pull-request.mp4).
+[Watch the pull request review tutorial](https://cdn.jsdelivr.net/gh/DonGiulio/inantis@main/assets/videos/review-pull-request.mp4).
 
 1. Fetch the pull request's branch and check it out locally. For example, with the GitHub CLI, run `gh pr checkout 123` in the repository.
 2. Start Inantis with `npm exec --yes --package=git+https://github.com/DonGiulio/inantis.git -- inantis --base origin/main`, replacing `origin/main` with the pull request's target branch.
@@ -74,7 +74,7 @@ Select **?** in the header for a guided tour. To start with the tour open, add `
 
 ### Monitor an agent building a feature
 
-[Watch the agentic development tutorial](assets/videos/monitor-agentic-development.mp4).
+[Watch the agentic development tutorial](https://cdn.jsdelivr.net/gh/DonGiulio/inantis@main/assets/videos/monitor-agentic-development.mp4).
 
 1. Install the plugin for your agent and restart the harness. Start a feature task in the repository; the agent can launch Inantis for the review.
 2. Open the local review URL and select the target branch if Inantis cannot infer it. Keep the review open while the agent works: the diff updates as repository files change.
