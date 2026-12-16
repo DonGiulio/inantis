@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed } from 'vue'
 import FileIcon from './FileIcon.vue'
 import SidebarFileRow from './SidebarFileRow.vue'
-import { type FileTree, visibleTreeRows } from './file-tree'
+import { type CollapsedDirectories, type FileTree, visibleTreeRows } from './file-tree'
 import { t } from './i18n'
 import type { DiffFile } from './types'
 
 const props = defineProps<{
   fileTree: FileTree
+  collapsed: CollapsedDirectories
   tree: boolean
   reviewed: Record<string, string>
   activeFile: string
@@ -15,12 +16,8 @@ const props = defineProps<{
   counts: Map<string, { open: number; closed: number }>
   shownClosed: Set<string>
 }>()
-const emit = defineEmits<{ jump: [path: string]; toggleClosed: [file: DiffFile] }>()
-const collapsed = reactive(new Set<string>())
-function toggleDirectory(path: string) {
-  if (!collapsed.delete(path)) collapsed.add(path)
-}
-const rows = computed(() => props.tree ? visibleTreeRows(props.fileTree.rows, collapsed) : props.fileTree.files.map(file => ({
+const emit = defineEmits<{ jump: [path: string]; toggleClosed: [file: DiffFile]; toggleDirectory: [path: string] }>()
+const rows = computed(() => props.tree ? visibleTreeRows(props.fileTree.rows, props.collapsed) : props.fileTree.files.map(file => ({
   kind: 'file' as const, file, label: file.path, depth: 0,
 })))
 </script>
@@ -30,7 +27,7 @@ const rows = computed(() => props.tree ? visibleTreeRows(props.fileTree.rows, co
     <div class="file-rows">
       <template v-for="row in rows" :key="row.kind === 'directory' ? `dir:${row.path}` : `file:${row.file.path}`">
         <button v-if="row.kind === 'directory'" type="button" class="directory" :style="{ '--depth': row.depth }"
-          :title="row.path" :aria-label="row.path" :aria-expanded="!collapsed.has(row.path)" @click="toggleDirectory(row.path)">
+          :title="row.path" :aria-label="row.path" :aria-expanded="!collapsed.has(row.path)" @click="emit('toggleDirectory', row.path)">
           <FileIcon directory /><span class="directory-prefix">{{ row.label.slice(0, -16) }}</span><span class="directory-suffix"><bdi dir="ltr">{{ row.label.slice(-16) }}{{ row.depth ? '/' : '' }}</bdi></span>
         </button>
         <SidebarFileRow v-else :file="row.file" :label="row.label" :style="{ '--depth': row.depth }"

@@ -47,12 +47,27 @@ export function buildFileTree(files: readonly DiffFile[]): FileTree {
   return { rows, files: orderedFiles }
 }
 
-export function visibleTreeRows(rows: TreeRow[], collapsed: ReadonlySet<string>): TreeRow[] {
+export type CollapsedDirectories = Pick<ReadonlySet<string>, 'size' | 'has'>
+
+export function visibleTreeRows(rows: TreeRow[], collapsed: CollapsedDirectories): TreeRow[] {
   if (!collapsed.size) return rows
   let hiddenBelow = Infinity
-  return rows.filter(row => {
-    if (row.depth > hiddenBelow) return false
-    hiddenBelow = row.kind === 'directory' && collapsed.has(row.path) ? row.depth : Infinity
-    return true
-  })
+  const visible: TreeRow[] = []
+  for (let row of rows) {
+    if (row.depth > hiddenBelow) continue
+    hiddenBelow = Infinity
+    if (row.kind === 'directory') {
+      // Filtering can compact a closed ancestor into a longer directory label.
+      const start = row.path.length - row.label.length
+      for (let slash = row.path.indexOf('/', start); slash !== -1; slash = row.path.indexOf('/', slash + 1)) {
+        const path = row.path.slice(0, slash)
+        if (!collapsed.has(path)) continue
+        row = { ...row, path, label: path.slice(start) }
+        break
+      }
+      if (collapsed.has(row.path)) hiddenBelow = row.depth
+    }
+    visible.push(row)
+  }
+  return visible
 }

@@ -11,13 +11,14 @@ import ContextGap from './ContextGap.vue'
 import FileIcon from './FileIcon.vue'
 import SidebarFiles from './SidebarFiles.vue'
 import { buildFileTree } from './file-tree'
+import { useFileCollapse } from './file-collapse'
 import { fileThreadCounts } from './file-thread-counts'
 import Walkthrough from './Walkthrough.vue'
 import { findFolds } from './folding'
 import { inlineChanges } from './inline-diff'
 import { commentLineClasses } from './comment-highlights'
 import { restoreComparison, type ComparisonMode } from './comparison-state'
-import { trackThreadViewport } from './thread-viewport'
+import { threadsForNavigation, trackThreadViewport } from './thread-viewport'
 import { parsePatch, parseExpandedPatch, revealContext, type Diff, type DiffFile, type DiffLine, type Thread } from './types'
 
 type Mode = ComparisonMode
@@ -68,7 +69,7 @@ const searching = ref(false)
 const reviewed = ref<Record<string, string>>({})
 let reviewedRoot = ''
 const restoredReviewed = new Set<string>()
-const collapsed = ref<Set<string>>(new Set())
+const { collapseDiffs, collapsedFiles, collapsedDirectories, toggleDirectory, isFileCollapsed, setFileCollapsed } = useFileCollapse()
 const error = ref('')
 const loading = ref(false)
 const comparisonWarning = ref('')
@@ -90,7 +91,7 @@ let diffRequest: AbortController | undefined
 let requestVersion = 0
 const stateKey = 'agentic-review-view'
 function saveView() {
-  sessionStorage.setItem(stateKey, JSON.stringify({ split: split.value, wrappedPaths: [...wrappedPaths], tree: tree.value, sidebarWidth: sidebarWidth.value, view: view.value, path: openedFile.value?.path, mode: mode.value, reference: reference.value, launchBase, scrollX: window.scrollX, scrollY: window.scrollY }))
+  sessionStorage.setItem(stateKey, JSON.stringify({ split: split.value, wrappedPaths: [...wrappedPaths], tree: tree.value, collapseDiffs: collapseDiffs.value, sidebarWidth: sidebarWidth.value, view: view.value, path: openedFile.value?.path, mode: mode.value, reference: reference.value, launchBase, scrollX: window.scrollX, scrollY: window.scrollY }))
 }
 
 const fileTree = computed(() => buildFileTree(diff.value?.files ?? []))
@@ -115,7 +116,7 @@ function updateActiveFile() {
 function scheduleActiveFile() {
   if (!activeFileFrame) activeFileFrame = window.setTimeout(updateActiveFile, 0)
 }
-watch(() => [view.value, ...filteredTree.value.files.map(file => file.path), collapsed.value.size], async () => { await nextTick(); scheduleActiveFile() })
+watch([view, filteredTree, collapsedFiles, collapsedDirectories], scheduleActiveFile, { flush: 'post' })
 const orphanedThreads = computed(() => threads.value.filter(thread => thread.path && !(diff.value?.files || []).some(file => file.path === thread.path || file.oldPath === thread.path)))
 const hasDrafts = computed(() => threads.value.some(thread => thread.messages.some(message => !message.published)))
 const noCommentThreads: Thread[] = []
@@ -133,15 +134,8 @@ const commentCounts = computed(() => fileThreadCounts(diff.value?.files ?? [], t
 const shownClosed = ref(new Set<string>())
 const navigationVersions = ref<Record<string, number>>({})
 const currentThread = ref('')
-const scrollToThread = trackThreadViewport(currentThread)
-const navigationThreads = computed(() => {
-  const files = fileTree.value.files
-  const order = new Map<string, number>()
-  files.forEach((file, index) => { order.set(file.path, index); if (file.oldPath) order.set(file.oldPath, index) })
-  return [...threads.value].sort((a, b) =>
-    (order.get(a.path) ?? (files.length + (a.path ? 0 : 1))) - (order.get(b.path) ?? (files.length + (b.path ? 0 : 1))) ||
-    a.path.localeCompare(b.path) || (a.line ?? 0) - (b.line ?? 0))
-})
+const navigationThreads = computed(() => threadsForNavigation(threads.value, fileTree.value.files))
+const threadNavigation = trackThreadViewport(currentThread, navigationThreads)
 const currentThreadIndex = computed(() => navigationThreads.value.findIndex(thread => thread.id === currentThread.value))
 function unplacedFileThreads(file: DiffFile) {
   const lines = parsed.value.get(file.path) || []
@@ -335,7 +329,7 @@ async function loadDiff(initial = false) {
           }
           if (reviewed.value[event.file.path] === event.file.contextId && !restoredReviewed.has(event.file.contextId)) {
             restoredReviewed.add(event.file.contextId)
-            collapsed.value.add(event.file.path)
+            setFileCollapsed(event.file.path, true)
           }
         }
       }
@@ -400,11 +394,6 @@ async function searchCode() {
     error.value = ''
   } catch (e) { report(e) } finally { searching.value = false }
 }
-function toggle(path: string) {
-  const next = new Set(collapsed.value)
-  if (next.has(path)) next.delete(path); else next.add(path)
-  collapsed.value = next
-}
 function toggleReviewed(file: DiffFile) {
   const next = { ...reviewed.value }
   if (next[file.path] === file.contextId) delete next[file.path]
@@ -412,20 +401,17 @@ function toggleReviewed(file: DiffFile) {
   reviewed.value = next
   restoredReviewed.add(file.contextId)
   localStorage.setItem(`reviewed:${reviewedRoot}`, JSON.stringify(next))
-  const collapsedNext = new Set(collapsed.value)
-  if (next[file.path] === file.contextId) collapsedNext.add(file.path); else collapsedNext.delete(file.path)
-  collapsed.value = collapsedNext
+  setFileCollapsed(file.path, next[file.path] === file.contextId)
 }
 function jump(path: string) {
   activeFile.value = path
-  if (collapsed.value.has(path)) toggle(path)
+  if (isFileCollapsed(path)) setFileCollapsed(path, false)
   requestAnimationFrame(() => document.getElementById(`file-${path}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
 }
 async function navigateThread(direction: number) {
   const list = navigationThreads.value
   if (!list.length) return
-  const index = currentThreadIndex.value < 0 ? (direction > 0 ? 0 : list.length - 1) : (currentThreadIndex.value + direction + list.length) % list.length
-  const thread = list[index]
+  const thread = list[threadNavigation.nextIndex(list, direction)]
   currentThread.value = thread.id
   if (view.value !== 'discussions') {
     view.value = thread.path ? 'changes' : 'discussions'
@@ -433,7 +419,7 @@ async function navigateThread(direction: number) {
       search.value = ''
       const file = diff.value?.files.find(item => item.path === thread.path || item.oldPath === thread.path)
       if (file) {
-        if (collapsed.value.has(file.path)) toggle(file.path)
+        if (isFileCollapsed(file.path)) setFileCollapsed(file.path, false)
         closedDiffFolds.value.delete(file.contextId)
         navigationVersions.value = { ...navigationVersions.value, [file.path]: (navigationVersions.value[file.path] ?? 0) + 1 }
       }
@@ -447,12 +433,7 @@ async function navigateThread(direction: number) {
     await nextTick()
     target = find()
   }
-  if (target?.matches('button.resolved-thread-icon, button.resolved-thread-summary')) {
-    target.click()
-    await nextTick()
-    target = find()
-  }
-  if (target) scrollToThread(target)
+  if (target) threadNavigation.scrollTo(target)
 }
 function lineThreads(path: string, line: DiffLine) {
   return (commentThreadsByPath.value.get(path) ?? noCommentThreads).filter(thread => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line)
@@ -542,7 +523,7 @@ async function closeReview(keep: boolean) {
   } catch (e) { report(e) } finally { busy.value = false }
 }
 onMounted(async () => {
-  let saved: { split?: boolean; wrappedPaths?: string[]; tree?: boolean; sidebarWidth?: number; view?: 'changes' | 'discussions' | 'file'; path?: string; mode?: Mode; reference?: string; launchBase?: string | null; scrollX?: number; scrollY?: number } = {}
+  let saved: { split?: boolean; wrappedPaths?: string[]; tree?: boolean; collapseDiffs?: boolean; sidebarWidth?: number; view?: 'changes' | 'discussions' | 'file'; path?: string; mode?: Mode; reference?: string; launchBase?: string | null; scrollX?: number; scrollY?: number } = {}
   try { saved = JSON.parse(sessionStorage.getItem(stateKey) || '{}') } catch { /* Ignore invalid saved state. */ }
   const comparison = restoreComparison(saved, launchBase)
   mode.value = comparison.mode
@@ -550,6 +531,7 @@ onMounted(async () => {
   split.value = saved.split === true
   if (Array.isArray(saved.wrappedPaths)) for (const path of saved.wrappedPaths) wrappedPaths.add(path)
   tree.value = saved.tree !== false
+  collapseDiffs.value = saved.collapseDiffs !== false
   if (typeof saved.sidebarWidth === 'number' && Number.isFinite(saved.sidebarWidth)) resizeSidebar(saved.sidebarWidth)
   window.addEventListener('resize', clampSidebar)
   view.value = saved.view === 'discussions' ? 'discussions' : 'changes'
@@ -607,9 +589,18 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
     </div>
     <div class="layout" :class="{ 'full-width': view !== 'changes' }" :style="{ '--sidebar-width': `${sidebarWidth}px` }">
       <aside v-if="view === 'changes'" class="sidebar" :aria-label="t('fileNavigation')">
-        <div class="sidebar-title"><strong>{{ t('files') }} <span class="count">{{ diff?.files.length || 0 }}</span></strong><div class="view-switch"><button :class="{ selected: !tree }" :aria-label="t('listView')" :aria-pressed="!tree" @click="tree = false">☰</button><button :class="{ selected: tree }" :aria-label="t('treeView')" :aria-pressed="tree" @click="tree = true">⊞</button></div></div>
+        <div class="sidebar-title">
+          <strong>{{ t('files') }} <span class="count">{{ diff?.files.length || 0 }}</span></strong>
+          <button v-if="tree" type="button" class="collapse-diffs" :aria-pressed="collapseDiffs"
+            :aria-label="t('collapseDiffsToo')" :title="t('collapseDiffsToo')" @click="collapseDiffs = !collapseDiffs">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 1v5m-3-3 3 3 3-3M8 15v-5m-3 3 3-3 3 3M2 8h12" />
+            </svg>
+          </button>
+          <div class="view-switch"><button :class="{ selected: !tree }" :aria-label="t('listView')" :aria-pressed="!tree" @click="tree = false">☰</button><button :class="{ selected: tree }" :aria-label="t('treeView')" :aria-pressed="tree" @click="tree = true">⊞</button></div>
+        </div>
         <label class="sr-only" for="search">{{ t('searchChangedFiles') }}</label><input id="search" v-model="search" class="search" :placeholder="t('searchFilesPlaceholder')">
-        <SidebarFiles :file-tree="filteredTree" :tree="tree" :active-file="activeFile" :reviewed="reviewed" :selection-counts="selectionCounts" :counts="commentCounts" :shown-closed="shownClosed" @jump="jump" @toggle-closed="toggleClosedThreads" />
+        <SidebarFiles :file-tree="filteredTree" :collapsed="collapsedDirectories" :tree="tree" :active-file="activeFile" :reviewed="reviewed" :selection-counts="selectionCounts" :counts="commentCounts" :shown-closed="shownClosed" @toggle-directory="toggleDirectory" @jump="jump" @toggle-closed="toggleClosedThreads" />
         <p v-if="!filteredTree.files.length" class="muted">{{ t('noFiles') }}</p>
         <form class="open-file" @submit.prevent="openFile()"><label for="file-path"><strong>{{ t('openAFile') }}</strong></label><p>{{ t('browseFiles') }}</p><input id="file-path" v-model="filePath" :placeholder="t('pathPlaceholder')" required><button>{{ t('openFile') }}</button></form>
         <form class="open-file" @submit.prevent="searchCode"><label for="code-query"><strong>{{ t('searchCode') }}</strong></label><p>{{ t('searchRepository') }}</p><input id="code-query" v-model="codeQuery" :placeholder="t('searchPlaceholder')" required><button :disabled="searching">{{ t(searching ? 'searching' : 'search') }}</button></form>
@@ -641,14 +632,14 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
         <p v-if="loading && !diff" class="empty">{{ t('loadingChanges') }}</p><p v-else-if="diff && !diff.files.length" class="empty">{{ t('noChanges') }}</p>
         <section v-for="file in filteredTree.files" :id="`file-${file.path}`" :key="file.path" class="file-card" :data-diff-path="file.path">
           <div v-if="file.uncommitted" class="uncommitted-indicator">{{ t('uncommitted') }}</div>
-          <div class="file-header"><button class="collapse" :aria-expanded="!collapsed.has(file.path)" :aria-label="t(collapsed.has(file.path) ? 'expandFile' : 'collapseFile', { path: file.path })" @click="toggle(file.path)">{{ collapsed.has(file.path) ? '›' : '⌄' }}</button><FileIcon :path="file.path" /><strong>{{ file.path }}</strong><span v-if="file.oldPath" class="muted">{{ t('fromPath', { path: file.oldPath }) }}</span><span class="status">{{ file.status }}</span>
+          <div class="file-header"><button class="collapse" :aria-expanded="!isFileCollapsed(file.path)" :aria-label="t(isFileCollapsed(file.path) ? 'expandFile' : 'collapseFile', { path: file.path })" @click="setFileCollapsed(file.path, !isFileCollapsed(file.path))">{{ isFileCollapsed(file.path) ? '›' : '⌄' }}</button><FileIcon :path="file.path" /><strong>{{ file.path }}</strong><span v-if="file.oldPath" class="muted">{{ t('fromPath', { path: file.oldPath }) }}</span><span class="status">{{ file.status }}</span>
             <span class="file-actions">
               <button v-if="!file.binary && parsed.get(file.path)?.length" class="file-action" :aria-pressed="wrappedPaths.has(file.path)" @click="toggleWrap(file.path)">{{ t('wrapLines') }}</button>
               <button v-if="!file.binary && file.status !== 'D'" class="file-action" :aria-label="t('openFullFile')" :title="t('openFullFile')" @click="openFile(file.path)">▤</button>
               <button class="file-action" :aria-pressed="reviewed[file.path] === file.contextId" :aria-label="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" :title="t(reviewed[file.path] === file.contextId ? 'markUnreviewed' : 'markReviewed')" @click="toggleReviewed(file)">{{ reviewed[file.path] === file.contextId ? '✓' : '○' }}</button>
             </span><span class="file-header-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span></div>
           <ThreadView v-for="thread in unplacedFileThreads(file)" :key="thread.id" :thread="thread" show-location collapse-resolved :show-resolved="shownClosed.has(file.path)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
-          <div v-if="!collapsed.has(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrappedPaths.has(file.path) }" @pointercancel.capture="commentDragging = false">
+          <div v-if="!isFileCollapsed(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrappedPaths.has(file.path) }" @pointercancel.capture="commentDragging = false">
             <p v-if="file.binary" class="empty">{{ t('binaryFile') }}</p><p v-else-if="!parsed.get(file.path)?.length" class="empty">{{ t('noTextDiff') }}</p>
             <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="commentThreadsByPath.get(file.path) ?? noCommentThreads" :show-resolved="shownClosed.has(file.path)" :wrap="wrappedPaths.has(file.path)" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
             <ManualFoldRegion v-else :key="`unified:${file.contextId}`" v-slot="manual" class="unified-lines" :reset-on="navigationVersions[file.path]">

@@ -32,6 +32,8 @@
 .walkthrough-target{outline:2px solid #7759c2;outline-offset:3px;border-radius:4px}
 .walkthrough{position:fixed;z-index:1000;width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:16px;border:1px solid #c9c9ce;border-radius:9px;background:#fff;box-shadow:0 8px 28px #0003;color:#303030}
 .walkthrough-header{display:flex;align-items:center;justify-content:space-between;color:#666;font-size:12px}.walkthrough-header button{border:0;padding:0 4px;font-size:20px;line-height:1}.walkthrough h2{margin:8px 0;font-size:16px}.walkthrough p{margin:0 0 16px;line-height:1.45}.walkthrough-actions{display:flex;gap:8px;justify-content:flex-end}.walkthrough-actions button:first-child{margin-right:auto}
+.collapse-diffs{display:grid;place-items:center;align-self:stretch;margin:0 6px 0 auto;padding:0 7px}
+.collapse-diffs[aria-pressed=true]{color:#13795b;background:#e9f8ed;border-color:#94c9b3}
 .sidebar-files{max-width:100%;overflow-x:auto;container-type:inline-size}
 .file-rows{width:max-content;min-width:100%;white-space:nowrap}
 .file-row,.directory{display:flex;align-items:center}

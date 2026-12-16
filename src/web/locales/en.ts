@@ -25,7 +25,7 @@ export const en = {
   uncommitted: 'Contains uncommitted changes', branchFallback: 'The branch start could not be determined. Showing local changes only; choose a reference to review the full branch.',
   workingTree: 'working tree', comparisonSource: 'Source:', comparisonBase: 'Base:',
   branchAtBase: 'Branch pointing to the base commit', tagAtBase: 'Tag on the base commit', tagAtHead: 'Tag on the current commit',
-  resizeSidebar: 'Resize file sidebar',
+  resizeSidebar: 'Resize file sidebar', collapseDiffsToo: 'Collapse diffs too',
   tourOpen: 'Show guided tour', tourClose: 'Close tour', tourProgress: '{current} of {total}', tourSkip: 'Skip', tourBack: 'Back', tourNext: 'Next', tourDone: 'Done',
   tourCompareTitle: 'Choose a comparison', tourCompareBody: 'Compare local changes, unpushed changes, changes since the branch started, or a Git reference.',
   tourFilesTitle: 'Explore changes', tourFilesBody: 'Choose a file in the sidebar to navigate its diff. Switch between unified and side-by-side views above.',

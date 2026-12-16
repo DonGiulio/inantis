@@ -41,6 +41,14 @@ test('keeps branching ancestors and compacts only within each filtered branch', 
   assert.deepEqual(outline(paths.slice(1)), [[0, 'src/c', 'src/c'], [1, 'x.js', 'src/c/x.js']])
 })
 
+test('filtering down to one branch keeps a closed ancestor available to reopen', () => {
+  const { rows } = buildFileTree(files(['src/lib/nested/a.ts', 'tests/a.ts']))
+  const closed = new Set(['src/lib'])
+  assert.deepEqual(visibleTreeRows(rows, closed).map(row => row.label), ['src/lib', 'tests', 'a.ts'])
+  closed.clear()
+  assert.deepEqual(visibleTreeRows(rows, closed).map(row => row.label), ['src/lib/nested', 'a.ts', 'tests', 'a.ts'])
+})
+
 test('collapsing a compact path hides only its descendants and preserves nested disclosure', () => {
   const { rows } = buildFileTree(files(['bin/data/a', 'bin/data/other/b', 'bin/data2/c']))
   const closed = new Set(['bin/data/other', 'bin/data'])
