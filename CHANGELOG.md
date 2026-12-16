@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Follow the same file order in the sidebar tree, flat list, diffs, and comment navigation, even as new files arrive.
+- Wrap long lines in one file without changing the other diffs.
+- Fold Ruby blocks or collapse selected lines of code while reviewing changes.
+
 ## 0.1.4
 
 - Skip untracked nested Git repositories instead of failing the diff with "Unexpected git numstat output".
