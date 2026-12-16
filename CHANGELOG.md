@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6
+
+- Collapse a folder in the sidebar to collapse its diffs too. Reopening it restores only the diffs that were open. Turn off **Collapse diffs too** for sidebar-only folding.
+- Count and navigate only open discussions. The comment arrows skip resolved threads even when you expand them to read them.
+- Spot resolved discussions by their blue checkmark and highlighted line range. Open discussions stay purple where ranges overlap.
+- Start with resolved threads collapsed after a page reload. Refreshing the diff with ↻ keeps manually expanded threads open.
+
 ## 0.1.5
 
 - Follow the same file order in the sidebar tree, flat list, diffs, and comment navigation, even as new files arrive.
