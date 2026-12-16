@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileTreeRows, visibleTreeRows } from '../src/web/file-tree'
+import { buildFileTree, visibleTreeRows } from '../src/web/file-tree'
 import type { DiffFile } from '../src/web/types'
 
-function outline(paths: string[]) {
-  const files: DiffFile[] = paths.map(path => ({ path, status: 'A', additions: 1, deletions: 0, binary: false, patch: '', contextId: 'v1', uncommitted: true }))
-  return fileTreeRows(files).map(row => [row.depth, row.label, row.kind === 'file' ? row.file.path : row.path])
+function files(paths: string[]): DiffFile[] {
+  return paths.map(path => ({ path, status: 'A', additions: 1, deletions: 0, binary: false, patch: '', contextId: 'v1', uncommitted: true }))
 }
+
+function outline(paths: string[]) {
+  return buildFileTree(files(paths)).rows.map(row => [row.depth, row.label, row.kind === 'file' ? row.file.path : row.path])
+}
+
+test('late arrivals follow tree order in the flat list and diffs, even under collapsed folders', () => {
+  const input = files(['src/lib/x.ts', 'tests/x.ts', 'src/main.ts', 'README.md'])
+  const tree = buildFileTree(input)
+  const visible = visibleTreeRows(tree.rows, new Set(['src']))
+  assert.deepEqual(visible.map(row => row.label), ['README.md', 'src', 'tests', 'x.ts'])
+  assert.deepEqual(tree.files.map(file => file.path), ['README.md', 'src/main.ts', 'src/lib/x.ts', 'tests/x.ts'])
+})
 
 test('compacts directory chains but keeps direct files above nested directories', () => {
   assert.deepEqual(outline(['bin/data/other/items.js', 'bin/data/items.js', 'LICENSE']), [
@@ -31,9 +42,7 @@ test('keeps branching ancestors and compacts only within each filtered branch', 
 })
 
 test('collapsing a compact path hides only its descendants and preserves nested disclosure', () => {
-  const rows = fileTreeRows(['bin/data/a', 'bin/data/other/b', 'bin/data2/c'].map(path => ({
-    path, status: 'A', additions: 1, deletions: 0, binary: false, patch: '', contextId: 'v1', uncommitted: true,
-  })))
+  const { rows } = buildFileTree(files(['bin/data/a', 'bin/data/other/b', 'bin/data2/c']))
   const closed = new Set(['bin/data/other', 'bin/data'])
   const labels = () => visibleTreeRows(rows, closed).map(row => row.label)
   assert.deepEqual(labels(), ['bin', 'data', 'data2', 'c'])

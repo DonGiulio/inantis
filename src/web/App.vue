@@ -10,6 +10,7 @@ import IgnoreWarning from './IgnoreWarning.vue'
 import ContextGap from './ContextGap.vue'
 import FileIcon from './FileIcon.vue'
 import SidebarFiles from './SidebarFiles.vue'
+import { buildFileTree } from './file-tree'
 import { fileThreadCounts } from './file-thread-counts'
 import Walkthrough from './Walkthrough.vue'
 import { findFolds } from './folding'
@@ -92,7 +93,12 @@ function saveView() {
   sessionStorage.setItem(stateKey, JSON.stringify({ split: split.value, wrappedPaths: [...wrappedPaths], tree: tree.value, sidebarWidth: sidebarWidth.value, view: view.value, path: openedFile.value?.path, mode: mode.value, reference: reference.value, launchBase, scrollX: window.scrollX, scrollY: window.scrollY }))
 }
 
-const filteredFiles = computed(() => (diff.value?.files || []).filter(file => file.path.toLowerCase().includes(search.value.toLowerCase())))
+const fileTree = computed(() => buildFileTree(diff.value?.files ?? []))
+const filteredTree = computed(() => {
+  const query = search.value.toLowerCase()
+  if (!query) return fileTree.value
+  return buildFileTree(fileTree.value.files.filter(file => file.path.toLowerCase().includes(query)))
+})
 const activeFile = ref('')
 let activeFileFrame = 0
 function updateActiveFile() {
@@ -109,7 +115,7 @@ function updateActiveFile() {
 function scheduleActiveFile() {
   if (!activeFileFrame) activeFileFrame = window.setTimeout(updateActiveFile, 0)
 }
-watch(() => [view.value, ...filteredFiles.value.map(file => file.path), collapsed.value.size], async () => { await nextTick(); scheduleActiveFile() })
+watch(() => [view.value, ...filteredTree.value.files.map(file => file.path), collapsed.value.size], async () => { await nextTick(); scheduleActiveFile() })
 const orphanedThreads = computed(() => threads.value.filter(thread => thread.path && !(diff.value?.files || []).some(file => file.path === thread.path || file.oldPath === thread.path)))
 const hasDrafts = computed(() => threads.value.some(thread => thread.messages.some(message => !message.published)))
 const noCommentThreads: Thread[] = []
@@ -129,7 +135,7 @@ const navigationVersions = ref<Record<string, number>>({})
 const currentThread = ref('')
 const scrollToThread = trackThreadViewport(currentThread)
 const navigationThreads = computed(() => {
-  const files = diff.value?.files ?? []
+  const files = fileTree.value.files
   const order = new Map<string, number>()
   files.forEach((file, index) => { order.set(file.path, index); if (file.oldPath) order.set(file.oldPath, index) })
   return [...threads.value].sort((a, b) =>
@@ -603,8 +609,8 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
       <aside v-if="view === 'changes'" class="sidebar" :aria-label="t('fileNavigation')">
         <div class="sidebar-title"><strong>{{ t('files') }} <span class="count">{{ diff?.files.length || 0 }}</span></strong><div class="view-switch"><button :class="{ selected: !tree }" :aria-label="t('listView')" :aria-pressed="!tree" @click="tree = false">☰</button><button :class="{ selected: tree }" :aria-label="t('treeView')" :aria-pressed="tree" @click="tree = true">⊞</button></div></div>
         <label class="sr-only" for="search">{{ t('searchChangedFiles') }}</label><input id="search" v-model="search" class="search" :placeholder="t('searchFilesPlaceholder')">
-        <SidebarFiles :files="filteredFiles" :tree="tree" :active-file="activeFile" :reviewed="reviewed" :selection-counts="selectionCounts" :counts="commentCounts" :shown-closed="shownClosed" @jump="jump" @toggle-closed="toggleClosedThreads" />
-        <p v-if="!filteredFiles.length" class="muted">{{ t('noFiles') }}</p>
+        <SidebarFiles :file-tree="filteredTree" :tree="tree" :active-file="activeFile" :reviewed="reviewed" :selection-counts="selectionCounts" :counts="commentCounts" :shown-closed="shownClosed" @jump="jump" @toggle-closed="toggleClosedThreads" />
+        <p v-if="!filteredTree.files.length" class="muted">{{ t('noFiles') }}</p>
         <form class="open-file" @submit.prevent="openFile()"><label for="file-path"><strong>{{ t('openAFile') }}</strong></label><p>{{ t('browseFiles') }}</p><input id="file-path" v-model="filePath" :placeholder="t('pathPlaceholder')" required><button>{{ t('openFile') }}</button></form>
         <form class="open-file" @submit.prevent="searchCode"><label for="code-query"><strong>{{ t('searchCode') }}</strong></label><p>{{ t('searchRepository') }}</p><input id="code-query" v-model="codeQuery" :placeholder="t('searchPlaceholder')" required><button :disabled="searching">{{ t(searching ? 'searching' : 'search') }}</button></form>
         <div v-if="codeResults" class="search-results" aria-live="polite"><p v-if="!codeResults.length" class="muted">{{ t('noResults') }}</p><button v-for="result in codeResults" :key="`${result.path}:${result.line}`" class="search-result" @click="openFile(result.path, result.line)"><strong>{{ result.path }}:{{ result.line }}</strong><span>{{ result.text }}</span></button></div>
@@ -633,7 +639,7 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
         </section>
         <template v-if="view === 'changes'">
         <p v-if="loading && !diff" class="empty">{{ t('loadingChanges') }}</p><p v-else-if="diff && !diff.files.length" class="empty">{{ t('noChanges') }}</p>
-        <section v-for="file in filteredFiles" :id="`file-${file.path}`" :key="file.path" class="file-card" :data-diff-path="file.path">
+        <section v-for="file in filteredTree.files" :id="`file-${file.path}`" :key="file.path" class="file-card" :data-diff-path="file.path">
           <div v-if="file.uncommitted" class="uncommitted-indicator">{{ t('uncommitted') }}</div>
           <div class="file-header"><button class="collapse" :aria-expanded="!collapsed.has(file.path)" :aria-label="t(collapsed.has(file.path) ? 'expandFile' : 'collapseFile', { path: file.path })" @click="toggle(file.path)">{{ collapsed.has(file.path) ? '›' : '⌄' }}</button><FileIcon :path="file.path" /><strong>{{ file.path }}</strong><span v-if="file.oldPath" class="muted">{{ t('fromPath', { path: file.oldPath }) }}</span><span class="status">{{ file.status }}</span>
             <span class="file-actions">

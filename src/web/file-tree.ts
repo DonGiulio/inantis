@@ -8,7 +8,9 @@ function directory(): Directory {
   return { files: [], children: new Map() }
 }
 
-export function fileTreeRows(files: readonly DiffFile[]): TreeRow[] {
+export type FileTree = { rows: TreeRow[]; files: DiffFile[] }
+
+export function buildFileTree(files: readonly DiffFile[]): FileTree {
   const root = directory()
   for (const file of files) {
     let parent = root
@@ -24,8 +26,10 @@ export function fileTreeRows(files: readonly DiffFile[]): TreeRow[] {
   }
 
   const rows: TreeRow[] = []
+  const orderedFiles: DiffFile[] = []
   function visit(parent: Directory, prefix: string, depth: number) {
     for (const file of parent.files) {
+      orderedFiles.push(file)
       rows.push({ kind: 'file', file, label: file.path.slice(prefix.length), depth })
     }
     for (let [label, child] of parent.children) {
@@ -40,7 +44,7 @@ export function fileTreeRows(files: readonly DiffFile[]): TreeRow[] {
     }
   }
   visit(root, '', 0)
-  return rows
+  return { rows, files: orderedFiles }
 }
 
 export function visibleTreeRows(rows: TreeRow[], collapsed: ReadonlySet<string>): TreeRow[] {

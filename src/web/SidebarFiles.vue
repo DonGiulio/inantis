@@ -2,12 +2,12 @@
 import { computed, reactive } from 'vue'
 import FileIcon from './FileIcon.vue'
 import SidebarFileRow from './SidebarFileRow.vue'
-import { fileTreeRows, visibleTreeRows } from './file-tree'
+import { type FileTree, visibleTreeRows } from './file-tree'
 import { t } from './i18n'
 import type { DiffFile } from './types'
 
 const props = defineProps<{
-  files: DiffFile[]
+  fileTree: FileTree
   tree: boolean
   reviewed: Record<string, string>
   activeFile: string
@@ -20,8 +20,7 @@ const collapsed = reactive(new Set<string>())
 function toggleDirectory(path: string) {
   if (!collapsed.delete(path)) collapsed.add(path)
 }
-const treeRows = computed(() => fileTreeRows(props.files))
-const rows = computed(() => props.tree ? visibleTreeRows(treeRows.value, collapsed) : props.files.map(file => ({
+const rows = computed(() => props.tree ? visibleTreeRows(props.fileTree.rows, collapsed) : props.fileTree.files.map(file => ({
   kind: 'file' as const, file, label: file.path, depth: 0,
 })))
 </script>
