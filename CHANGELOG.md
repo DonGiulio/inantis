@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7
 
 - Distinguish open reviews with `--title` in the browser tab, navigation bar, and page heading. Add context with `--description` in Markdown. The Inantis skill now supplies both when launching a review.
 
