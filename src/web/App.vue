@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch, watchEffect } from 'vue'
 import { t } from './i18n'
+import { renderMarkdown } from './markdown'
 import ThreadView from './ThreadView.vue'
 import CodeText from './CodeText.vue'
 import SplitDiff from './SplitDiff.vue'
@@ -25,6 +26,17 @@ type Mode = ComparisonMode
 const mode = ref<Mode>('branch')
 const launchBase = new URLSearchParams(window.location.search).get('base')
 const reference = ref(launchBase ?? '')
+type ReviewMetadata = { title?: string; description?: string }
+const review = ref<ReviewMetadata>({})
+watchEffect(() => {
+  const { title } = review.value
+  document.title = title ? `${title} — ${t('appTitle')}` : t('appTitle')
+})
+const descriptionHtml = computed(() => review.value.description && renderMarkdown(review.value.description))
+const longDescription = computed(() => {
+  const text = review.value.description
+  return text && (text.length > 360 || text.split('\n', 5).length === 5)
+})
 const diff = ref<Diff | null>(null)
 const threads = ref<Thread[]>([])
 const search = ref('')
@@ -538,7 +550,10 @@ onMounted(async () => {
   window.addEventListener('pagehide', saveView)
   window.addEventListener('scroll', scheduleActiveFile, { passive: true })
   window.addEventListener('resize', scheduleActiveFile)
-  await Promise.all([loadDiff(true), loadThreads()])
+  await Promise.all([
+    loadDiff(true), loadThreads(),
+    api<ReviewMetadata>('/api/review/metadata').then(data => { review.value = data }).catch(report),
+  ])
   if (saved.view === 'file' && saved.path) {
     try {
       const data = await readOpenedFile(saved.path)
@@ -564,7 +579,14 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
 </script>
 
 <template>
-  <header class="topbar"><div class="brand"><span class="brand-mark">◈</span> {{ t('appTitle') }}</div><span v-if="diff" class="repo-path" :title="diff.root">{{ diff.root }}</span><button v-if="!closed" type="button" :aria-label="t('tourOpen')" :title="t('tourOpen')" @click="startTour">?</button><button v-if="!closed && hasDrafts" class="primary" :disabled="busy" @click="completeReview">{{ t('completeReview') }}</button><details class="close-menu"><summary>{{ t('closeReview') }}</summary><div class="close-panel"><p>{{ t('keepMarkdown') }}</p><div class="actions"><button :disabled="busy" @click="closeReview(true)">{{ t('keep') }}</button><button class="danger" :disabled="busy" @click="closeReview(false)">{{ t('delete') }}</button></div></div></details></header>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">◈</span> {{ t('appTitle') }}</div>
+    <strong v-if="review.title" class="review-title" :title="review.title">{{ review.title }}</strong>
+    <span v-if="diff" class="repo-path" :title="diff.root">{{ diff.root }}</span>
+    <button v-if="!closed" type="button" :aria-label="t('tourOpen')" :title="t('tourOpen')" @click="startTour">?</button>
+    <button v-if="!closed && hasDrafts" class="primary" :disabled="busy" @click="completeReview">{{ t('completeReview') }}</button>
+    <details class="close-menu"><summary>{{ t('closeReview') }}</summary><div class="close-panel"><p>{{ t('keepMarkdown') }}</p><div class="actions"><button :disabled="busy" @click="closeReview(true)">{{ t('keep') }}</button><button class="danger" :disabled="busy" @click="closeReview(false)">{{ t('delete') }}</button></div></div></details>
+  </header>
   <SelectionSearch v-if="!closed" @selection="selectedText = $event" />
   <div v-if="!closed && navigationThreads.length" class="comment-navigation" :class="{ 'with-selection': selectedText }" role="group" :aria-label="t('commentNavigation')">
     <small>{{ t('commentsLabel') }}</small>
@@ -575,7 +597,16 @@ onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.rem
   <IgnoreWarning v-if="!closed" />
   <Walkthrough v-if="!closed && tourOpen" @close="tourOpen = false" />
   <main v-if="!closed">
-    <div class="page-title"><div class="breadcrumbs">{{ t('repository') }} <span>/</span> {{ t('localReview') }}</div><h1>{{ t('codeChanges') }}</h1><p>{{ t('reviewDescription') }}</p></div>
+    <div class="page-title">
+      <div class="breadcrumbs">{{ t('repository') }} <span>/</span> {{ t('localReview') }}</div>
+      <h1>{{ review.title || t('codeChanges') }}</h1>
+      <details v-if="longDescription" class="review-description">
+        <summary>{{ t('description') }}</summary>
+        <div class="markdown-body" v-html="descriptionHtml"></div>
+      </details>
+      <div v-else-if="descriptionHtml" class="markdown-body" v-html="descriptionHtml"></div>
+      <p v-else>{{ t('reviewDescription') }}</p>
+    </div>
     <div v-if="diff" class="comparison-info">
       <div class="comparison-row" tabindex="0" role="region" :aria-label="t('comparisonSource')"><span class="comparison-label">{{ t('comparisonSource') }}</span><span>{{ diff.branch }}</span><span v-for="tag in diff.headTags" :key="`head:${tag}`" class="comparison-tag" :title="t('tagAtHead')">{{ tag }}</span><span>+ {{ t('workingTree') }}</span></div>
       <div class="comparison-row" tabindex="0" role="region" :aria-label="t('comparisonBase')"><span class="comparison-label">{{ t('comparisonBase') }}</span><span v-if="diff.baseIsEmpty">{{ t('emptyTree') }}</span><template v-else><span v-if="diff.baseLabel">{{ diff.baseLabel }}</span><span :title="diff.base">{{ diff.baseLabel ? `(${diff.base.slice(0, 12)})` : diff.base.slice(0, 12) }}</span></template><span v-for="ref in diff.baseRefs.filter(ref => ref !== diff?.baseLabel && ref !== diff?.branch)" :key="`ref:${ref}`" class="comparison-tag" :title="t('branchAtBase')">{{ ref }}</span><span v-for="tag in diff.baseTags" :key="`base:${tag}`" class="comparison-tag" :title="t('tagAtBase')">{{ tag }}</span></div>

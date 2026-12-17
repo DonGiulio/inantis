@@ -56,6 +56,14 @@ Use the gutter arrow to fold a recognized code block, including multiline Ruby m
 
 ![The discussions view with a reviewer comment and agent reply](assets/screenshots/discussions.png)
 
+To tell open sessions apart, give each one a title and an optional Markdown description:
+
+```sh
+inantis --title 'MR !42: Expire invitation links' --description 'Invitations expire after **24 hours** to prevent reuse of old links.'
+```
+
+The title appears first in the browser tab, in the navigation bar, and above the diff. Expand **Description** to read a long description. Both options are independent and apply only to that server, even after reloading the page. Neither appears in the URL.
+
 To set the target branch when starting Inantis, add `--base origin/main` to the command. The reference can also be a tag or commit.
 
 Select **?** in the header for a guided tour. To start with the tour open, add `--tour` to the Inantis command.

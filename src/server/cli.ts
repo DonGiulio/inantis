@@ -90,14 +90,20 @@ try {
   } else {
     const { values, tokens } = parseArgs({
       args,
-      options: { dev: { type: 'boolean' }, tour: { type: 'boolean' }, base: { type: 'string' } },
+      options: {
+        dev: { type: 'boolean' }, tour: { type: 'boolean' }, base: { type: 'string' },
+        title: { type: 'string' }, description: { type: 'string' },
+      },
       tokens: true,
     });
     const options = tokens.filter(token => token.kind === 'option').map(token => token.name);
     if (new Set(options).size !== options.length) throw new Error('Options must not be repeated');
     if (values.base !== undefined && !values.base.trim()) throw new Error('--base requires a Git reference');
     const development = values.dev === true;
-    const app = await createServer(root, commentsDir);
+    const app = await createServer(root, commentsDir, {
+      title: values.title?.trim() || undefined,
+      description: values.description?.trim() ? values.description : undefined,
+    });
     let marker: string | undefined;
     app.addHook('onClose', async () => {
       if (marker) await unlink(marker).catch(error => { if (error.code !== 'ENOENT') throw error; });

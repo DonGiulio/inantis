@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Distinguish open reviews with `--title` in the browser tab, navigation bar, and page heading. Add context with `--description` in Markdown. The Inantis skill now supplies both when launching a review.
+
 ## 0.1.6
 
 - Collapse a folder in the sidebar to collapse its diffs too. Reopening it restores only the diffs that were open. Turn off **Collapse diffs too** for sidebar-only folding.

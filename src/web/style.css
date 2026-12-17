@@ -73,6 +73,17 @@
 .range-selected::before{content:"";position:absolute;z-index:2;left:0;top:0;bottom:0;width:4px;background:#6845ad;pointer-events:none}
 .message.message-draft{background:#fce9ec;padding:10px;border-radius:5px}
 .topbar{position:sticky;top:0;z-index:20}
+.review-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review-title+.repo-path{flex-shrink:3}
+.page-title>h1{overflow-wrap:anywhere}
+.page-title .markdown-body{overflow-x:auto}
+.review-description summary{width:fit-content;cursor:pointer;color:#5c4ba3}
+.review-description[open] summary{margin-bottom:8px}
+@media(max-width:600px){
+  .topbar:has(.review-title){gap:8px}
+  .topbar:has(.review-title) .brand{font-size:0}
+  .topbar:has(.review-title) .brand-mark{margin:0}
+}
 .file-card{scroll-margin-top:64px}
 @media(min-width:801px){.sidebar{top:64px;max-height:calc(100vh - 74px)}}
 .comparison{min-width:0}.comparison-info{min-width:0;display:grid;gap:4px;margin-bottom:12px}.comparison-row{display:flex;align-items:center;gap:6px;min-width:0;overflow-x:auto;white-space:nowrap}.comparison-row>*{flex:none}.comparison-label{color:#515158;font-weight:600}.comparison-tag{margin-left:0}

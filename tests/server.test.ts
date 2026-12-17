@@ -9,6 +9,23 @@ import { registerLocale } from '../src/locales/index.js';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import viteConfig from '../vite.config.js';
 
+test('review metadata stays local to each server even for the same repository', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'review-metadata-'));
+  execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' });
+  const first = await createServer(root, undefined, { title: 'MR !12', description: 'Fix **login**\n\n- Check expiry' });
+  const second = await createServer(root, undefined, { title: 'Export CSV' });
+  const plain = await createServer(root);
+  t.after(async () => {
+    await Promise.all([first.close(), second.close(), plain.close()]);
+    await rm(root, { recursive: true, force: true });
+  });
+  const metadata = async (app: typeof first) => (await app.inject('/api/review/metadata')).json();
+  assert.deepEqual(await metadata(first), { title: 'MR !12', description: 'Fix **login**\n\n- Check expiry' });
+  assert.deepEqual(await metadata(second), { title: 'Export CSV' });
+  assert.deepEqual(await metadata(plain), {});
+  assert.equal((await metadata(first)).title, 'MR !12');
+});
+
 test('serves the diff and protects changes from external origins', async () => {
   const root = await mkdtemp(join(tmpdir(), 'review-test-'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'ignore' });

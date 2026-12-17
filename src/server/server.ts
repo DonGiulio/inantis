@@ -15,7 +15,7 @@ import { getCommentIgnoreStatus } from './comment-ignore.js';
 const exec = promisify(execFile);
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '../web');
 
-export async function createServer(root: string, commentsDir?: string) {
+export async function createServer(root: string, commentsDir?: string, metadata: { title?: string; description?: string } = {}) {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   let store = new ReviewStore(root, commentsDir);
   const canonicalRoot = await realpath(root);
@@ -65,6 +65,7 @@ export async function createServer(root: string, commentsDir?: string) {
     const e = error as Error & { statusCode?: number };
     reply.code(e.statusCode && e.statusCode < 500 ? e.statusCode : 400).send({ error: errorMessage(e, resolveLocale(request.headers['accept-language'])) });
   });
+  app.get('/api/review/metadata', async () => metadata);
   app.get('/api/review/ignore-status', async () => getCommentIgnoreStatus(root, store.markdownPath()));
   app.get('/api/diff', async (request) => {
     const { mode = 'working', ref } = request.query as { mode?: string; ref?: string };

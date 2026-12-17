@@ -2,6 +2,7 @@ export const en = {
   addToReview: 'Add to review', sendNow: 'Send now', completeReview: 'Complete review',
   appTitle: 'Inantis', closeReview: 'Close review', keepMarkdown: 'Keep the review Markdown file?', keep: 'Keep', delete: 'Delete',
   repository: 'Repository', localReview: 'Local review', codeChanges: 'Code changes', reviewDescription: 'Review the changes and prepare feedback for the agent.',
+  description: 'Description',
   changes: 'Changes', discussions: 'Discussions', dismissMessage: 'Dismiss message', compare: 'Compare', localChanges: 'Local changes', unpushedChanges: 'Unpushed changes', sinceBranch: 'Since branch start', fromReference: 'From a reference', gitReference: 'Git reference', referencePlaceholder: 'Branch, tag or commit', emptyTree: 'Empty tree',
   filesCount: { one: '{count} file', other: '{count} files' }, diffView: 'Diff view', unified: 'Unified', sideBySide: 'Side by side', refreshChanges: 'Refresh changes', fileNavigation: 'File navigation', files: 'Files', listView: 'List view', treeView: 'Tree view', searchChangedFiles: 'Search changed files', searchFilesPlaceholder: 'Search files…', changedFiles: 'Changed files', noFiles: 'No files found.',
   wrapLines: 'Wrap lines',

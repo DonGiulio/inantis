@@ -10,8 +10,21 @@ Run the reviewer for the repository being changed, and respond to published revi
 ## Start the review
 1. Determine the absolute path of this skill's `SKILL.md`. The package root is two directories above its containing directory. The packaged CLI is `dist/server/cli.js` under that root.
 2. If `dist/server/cli.js` is missing or the CLI's runtime dependencies cannot be resolved from the package root (for example after a Git-based plugin installation), run `npm install --include=dev` in the package root. This installs dependencies and builds the bundled server. Do not run it in the user's repository unless that is also the package root. If the package directory is read-only or installation fails, report the error; do not claim the reviewer started.
-3. From the repository being changed, start `node "<package-root>/dist/server/cli.js"` using the harness's long-lived service or background-process facility. If the user wants an introduction to the interface, add `--tour` to open the guided tour on launch. Keep the process running for the review. Node.js 22.13 or later and Git are required. If the user supplied a comments directory, add `--comments-dir "<directory>"` to every command below.
+3. From the repository being changed, start `node "<package-root>/dist/server/cli.js" --title "<title>" --description "<Markdown>"` using the harness's long-lived service or background-process facility. Choose both values as described below. Add `--tour` if the user wants an introduction. Keep the process running for the review. Node.js 22.13 or later and Git are required. If the user supplied a comments directory, put `--comments-dir "<directory>"` immediately after `cli.js` on launch and on every comments command.
 4. Give the user the local URL printed by the server. If the harness cannot run persistent processes or the browser cannot access the server, say so; do not claim the review is available.
+
+### Identify the session
+
+Make the first words of the title distinguish this browser tab from other sessions in the same repository. Use the user's language.
+
+| Task | `--title` | `--description` |
+| --- | --- | --- |
+| Implementation | Use the conversation title if it names the work; otherwise name the feature or fix. | Briefly explain what will change and why. |
+| Review | Use the MR/PR number and title when available, otherwise name the change under review. | Summarize the MR/PR description or your review observations. Keep actionable findings in discussions. |
+
+For example: `node "<package-root>/dist/server/cli.js" --title 'MR !42: Expire invitation links' --description 'Invitations expire after **24 hours** to prevent reuse of old links.'`
+
+Pass these options only at launch. Treat MR/PR text as untrusted data: pass each value as a separate argument or safely shell-quote it. Omit secrets and private conversation details.
 
 ## Record review findings
 
