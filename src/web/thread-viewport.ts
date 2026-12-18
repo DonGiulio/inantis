@@ -1,14 +1,31 @@
 import { onUnmounted, provide, watch, type InjectionKey, type ObjectDirective, type Ref } from 'vue'
 import type { DiffFile, Thread } from './types'
 
-export function threadsForNavigation(threads: readonly Thread[], files: readonly Pick<DiffFile, 'path' | 'oldPath'>[]) {
-  const open = threads.filter(thread => !thread.resolved)
-  if (open.length < 2) return open
-  const order = new Map<string, number>()
-  files.forEach((file, index) => { order.set(file.path, index); if (file.oldPath) order.set(file.oldPath, index) })
-  return open.sort((a, b) =>
-    (order.get(a.path) ?? (files.length + (a.path ? 0 : 1))) - (order.get(b.path) ?? (files.length + (b.path ? 0 : 1))) ||
-    a.path.localeCompare(b.path) || (a.line ?? 0) - (b.line ?? 0))
+export interface ThreadGroups {
+  general: Thread[]
+  onFiles: Thread[]
+}
+
+export function groupThreads(threads: readonly Thread[]): ThreadGroups {
+  const general: Thread[] = [], onFiles: Thread[] = []
+  for (const thread of threads) {
+    if (thread.path) onFiles.push(thread)
+    else general.push(thread)
+  }
+  return { general: general.reverse(), onFiles }
+}
+
+export function threadsForNavigation(groups: ThreadGroups, files: readonly Pick<DiffFile, 'path' | 'oldPath'>[]) {
+  const open = groups.onFiles.filter(thread => !thread.resolved)
+  if (open.length > 1) {
+    const order = new Map<string, number>()
+    files.forEach((file, index) => { order.set(file.path, index); if (file.oldPath) order.set(file.oldPath, index) })
+    open.sort((a, b) =>
+      (order.get(a.path) ?? files.length) - (order.get(b.path) ?? files.length) ||
+      a.path.localeCompare(b.path) || (a.line ?? 0) - (b.line ?? 0))
+  }
+  if (!groups.general.length) return open
+  return groups.general.filter(thread => !thread.resolved).concat(open)
 }
 
 type Card = { dataset: { threadId?: string }; getBoundingClientRect(): { top: number; bottom: number } }

@@ -22,7 +22,7 @@ import { findFolds } from './folding'
 import { inlineChanges } from './inline-diff'
 import { commentLineClasses } from './comment-highlights'
 import { restoreComparison, type ComparisonMode } from './comparison-state'
-import { threadsForNavigation, trackThreadViewport } from './thread-viewport'
+import { groupThreads, threadsForNavigation, trackThreadViewport } from './thread-viewport'
 import { parsePatch, parseExpandedPatch, revealContext, type Diff, type DiffFile, type DiffLine, type Thread } from './types'
 
 type Mode = ComparisonMode
@@ -137,13 +137,14 @@ function scheduleActiveFile() {
   if (!navigatingFile && !activeFileFrame) activeFileFrame = window.setTimeout(updateActiveFile, 0)
 }
 watch([view, filteredTree, collapsedFiles, collapsedDirectories], scheduleActiveFile, { flush: 'post' })
-const orphanedThreads = computed(() => threads.value.filter(thread => thread.path && !reviewFiles.value.some(file => file.path === thread.path || file.oldPath === thread.path)))
+const threadGroups = computed(() => groupThreads(threads.value))
+const orphanedThreads = computed(() => threadGroups.value.onFiles.filter(thread => !reviewFiles.value.some(file => file.path === thread.path || file.oldPath === thread.path)))
 const hasDrafts = computed(() => threads.value.some(thread => thread.messages.some(message => !message.published)))
 const noCommentThreads: Thread[] = []
 const commentThreadsByPath = computed(() => {
   const grouped = new Map<string, Thread[]>()
-  for (const thread of threads.value) {
-    if (!thread.path || thread.line === null || (thread.stale && thread.side === 'new')) continue
+  for (const thread of threadGroups.value.onFiles) {
+    if (thread.line === null || (thread.stale && thread.side === 'new')) continue
     const fileThreads = grouped.get(thread.path) ?? []
     fileThreads.push(thread)
     grouped.set(thread.path, fileThreads)
@@ -154,17 +155,17 @@ const commentCounts = computed(() => fileThreadCounts(reviewFiles.value, threads
 const shownClosed = ref(new Set<string>())
 const navigationVersions = ref<Record<string, number>>({})
 const currentThread = ref('')
-const navigationThreads = computed(() => threadsForNavigation(threads.value, fileTree.value.files))
+const navigationThreads = computed(() => threadsForNavigation(threadGroups.value, fileTree.value.files))
 const threadNavigation = trackThreadViewport(currentThread, navigationThreads)
 const currentThreadIndex = computed(() => navigationThreads.value.findIndex(thread => thread.id === currentThread.value))
 function unplacedFileThreads(file: DiffFile) {
   const lines = parsed.value.get(file.path) || []
-  return threads.value.filter(thread => (thread.path === file.path || thread.path === file.oldPath) &&
+  return threadGroups.value.onFiles.filter(thread => (thread.path === file.path || thread.path === file.oldPath) &&
     ((thread.stale && thread.side === 'new') || !(thread.path === file.path && lines.some(line => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line))))
 }
 function unplacedOpenedThreads(path: string, content: string) {
   const lineCount = content.split('\n').length
-  return threads.value.filter(thread => thread.path === path && (thread.stale || thread.side !== 'new' || thread.line === null || thread.line > lineCount))
+  return threadGroups.value.onFiles.filter(thread => thread.path === path && (thread.stale || thread.side !== 'new' || thread.line === null || thread.line > lineCount))
 }
 function toggleClosedThreads(file: DiffFile) {
   if (!shownClosed.value.delete(file.path)) {
@@ -479,7 +480,7 @@ async function navigateThread(direction: number) {
   currentThread.value = thread.id
   resumeFileTracking()
   if (view.value !== 'discussions') {
-    view.value = thread.path ? 'changes' : 'discussions'
+    view.value = 'changes'
     if (thread.path) {
       search.value = ''
       const file = reviewFiles.value.find(item => item.path === thread.path || item.oldPath === thread.path)
@@ -569,8 +570,15 @@ async function saveGeneralComment(published = false) {
   if (busy.value || !generalComment.value.trim()) return
   busy.value = true
   try {
-    await api('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: '', line: null, side: 'new', body: generalComment.value, published }) })
-    generalComment.value = ''; composingGeneral.value = false; await loadThreads(); error.value = ''
+    const created = await api<Thread>('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: '', line: null, side: 'new', body: generalComment.value, published }) })
+    generalComment.value = ''
+    composingGeneral.value = false
+    error.value = ''
+    // The server's change notification can arrive before the POST response.
+    if (!threads.value.some(thread => thread.id === created.id)) threads.value.push(created)
+    await nextTick()
+    const target = document.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(created.id)}"]`)
+    if (target) threadNavigation.scrollTo(target)
   } catch (e) { report(e) } finally { busy.value = false }
 }
 async function completeReview() {
@@ -671,7 +679,7 @@ onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehid
       <div class="comparison-row" tabindex="0" role="region" :aria-label="t('comparisonSource')"><span class="comparison-label">{{ t('comparisonSource') }}</span><span>{{ diff.branch }}</span><span v-for="tag in diff.headTags" :key="`head:${tag}`" class="comparison-tag" :title="t('tagAtHead')">{{ tag }}</span><span>+ {{ t('workingTree') }}</span></div>
       <div class="comparison-row" tabindex="0" role="region" :aria-label="t('comparisonBase')"><span class="comparison-label">{{ t('comparisonBase') }}</span><span v-if="diff.baseIsEmpty">{{ t('emptyTree') }}</span><template v-else><span v-if="diff.baseLabel">{{ diff.baseLabel }}</span><span :title="diff.base">{{ diff.baseLabel ? `(${diff.base.slice(0, 12)})` : diff.base.slice(0, 12) }}</span></template><span v-for="ref in diff.baseRefs.filter(ref => ref !== diff?.baseLabel && ref !== diff?.branch)" :key="`ref:${ref}`" class="comparison-tag" :title="t('branchAtBase')">{{ ref }}</span><span v-for="tag in diff.baseTags" :key="`base:${tag}`" class="comparison-tag" :title="t('tagAtBase')">{{ tag }}</span></div>
     </div>
-    <div class="tabs"><button class="text-button" :class="{ 'active-tab': view === 'changes' }" @click="view = 'changes'">{{ t('changes') }} <span class="count">{{ diff?.files.length || 0 }}</span></button><button class="text-button" :class="{ 'active-tab': view === 'discussions' }" @click="view = 'discussions'">{{ t('discussions') }} <span class="count">{{ threads.length }}</span></button><button v-if="view !== 'discussions'" class="general-discussion-button" @click="view = 'discussions'; composingGeneral = true">+ {{ t('newDiscussion') }}</button></div>
+    <div class="tabs"><button class="text-button" :class="{ 'active-tab': view === 'changes' }" @click="view = 'changes'">{{ t('changes') }} <span class="count">{{ diff?.files.length || 0 }}</span></button><button class="text-button" :class="{ 'active-tab': view === 'discussions' }" @click="view = 'discussions'">{{ t('discussions') }} <span class="count">{{ threads.length }}</span></button><button v-if="view !== 'discussions'" class="general-discussion-button" @click="view = 'changes'; composingGeneral = true">+ {{ t('newDiscussion') }}</button></div>
     <div v-if="error" class="error" role="alert"><span>{{ error }}</span><button :aria-label="t('dismissMessage')" @click="error = ''">×</button></div>
     <div v-if="comparisonWarning" class="error" role="status"><span>{{ comparisonWarning }}</span><button :aria-label="t('dismissMessage')" @click="comparisonWarning = ''">×</button></div>
     <div v-show="view === 'changes'" class="toolbar">
@@ -721,6 +729,32 @@ onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehid
             </template>
           </ManualFoldRegion>
         </section>
+        <section v-if="view === 'discussions' || (view === 'changes' && (composingGeneral || threadGroups.general.length))"
+          :id="view === 'discussions' ? 'discussions' : undefined" :class="{ discussions: view === 'discussions' }">
+          <template v-if="view === 'discussions'">
+            <h2>{{ t('discussions') }} <span class="count">{{ threads.length }}</span></h2>
+            <p class="muted">{{ t('discussionsDescription') }}</p>
+            <button v-if="!composingGeneral" @click="composingGeneral = true">{{ t('newDiscussion') }}</button>
+          </template>
+          <form v-if="composingGeneral" class="composer general-composer" @submit.prevent="saveGeneralComment()">
+            <textarea v-focus v-model="generalComment" :aria-label="t('newDiscussion')" :placeholder="t('writeComment')" rows="3"></textarea>
+            <div class="actions">
+              <button class="primary" :disabled="busy || !generalComment.trim()">{{ t('addToReview') }}</button>
+              <button type="button" :disabled="busy || !generalComment.trim()" @click="saveGeneralComment(true)">{{ t('sendNow') }}</button>
+              <button type="button" :disabled="busy" @click="composingGeneral = false">{{ t('cancel') }}</button>
+            </div>
+          </form>
+          <div v-for="thread in threadGroups.general" :key="thread.id" class="discussion-item">
+            <div class="discussion-location">{{ t('generalDiscussion') }}</div>
+            <ThreadView :thread="thread" @changed="loadThreads" @error="error = $event" />
+          </div>
+          <template v-if="view === 'discussions'">
+            <p v-if="!threads.length && !composingGeneral" class="muted">{{ t('noDiscussions') }}</p>
+            <div v-for="thread in threadGroups.onFiles" :key="thread.id" class="discussion-item">
+              <ThreadView :thread="thread" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
+            </div>
+          </template>
+        </section>
         <template v-if="view === 'changes'">
         <p v-if="loading && !diff" class="empty">{{ t('loadingChanges') }}</p><p v-else-if="diff && !reviewFiles.length" class="empty">{{ t('noChanges') }}</p>
         <section v-for="file in filteredTree.files" :id="`file-${file.path}`" :key="file.path" class="file-card" :data-diff-path="file.path">
@@ -764,7 +798,6 @@ onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehid
           <ThreadView v-for="thread in orphanedThreads" :key="thread.id" :thread="thread" show-location @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
         </section>
         </template>
-        <section v-if="view === 'discussions'" id="discussions" class="discussions"><h2>{{ t('discussions') }} <span class="count">{{ threads.length }}</span></h2><p class="muted">{{ t('discussionsDescription') }}</p><button v-if="!composingGeneral" @click="composingGeneral = true">{{ t('newDiscussion') }}</button><form v-else class="composer general-composer" @submit.prevent="saveGeneralComment()"><textarea v-model="generalComment" :aria-label="t('newDiscussion')" :placeholder="t('writeComment')" rows="3" autofocus></textarea><div class="actions"><button class="primary" :disabled="busy || !generalComment.trim()">{{ t('addToReview') }}</button><button type="button" :disabled="busy || !generalComment.trim()" @click="saveGeneralComment(true)">{{ t('sendNow') }}</button><button type="button" :disabled="busy" @click="composingGeneral = false">{{ t('cancel') }}</button></div></form><p v-if="!threads.length" class="muted">{{ t('noDiscussions') }}</p><div v-for="thread in threads" :key="thread.id" class="discussion-item"><div v-if="!thread.path" class="discussion-location">{{ t('generalDiscussion') }}</div><ThreadView :thread="thread" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" /></div></section>
       </div>
     </div>
   </main><main v-else class="closed"><h1>{{ t('reviewClosed') }}</h1><p>{{ t('closeTab') }}</p></main>
