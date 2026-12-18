@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9
+
+- Start a general discussion without leaving the diff. New discussions appear above the files in **Changes** and at the top of **Discussions**, newest first. The comment arrows follow the same order.
+- Inline comments now show the author, date, and thread actions together instead of repeating the file path. Multiline comments still show their line range.
+- The new Inantis arrow logo appears in the review header and browser tab.
+
 ## 0.1.8
 
 - Use **Extended search** to find selected text across the repository, preview full files, and add matching excerpts to the diff without modifying Git changes.
