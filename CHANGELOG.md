@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8
 
 - Use **Extended search** to find selected text across the repository, preview full files, and add matching excerpts to the diff without modifying Git changes.
 - The comment arrows now highlight the destination file in the sidebar and open its parent folders.
