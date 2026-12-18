@@ -32,6 +32,21 @@ test('sidebar-only actions leave diffs alone and reopening releases an earlier l
   assert.equal(isFileCollapsed('src/lib/a.ts'), false)
 })
 
+test('revealing a comment opens its whole sidebar path but not unrelated folders or manually closed siblings', () => {
+  const { toggleDirectory, collapseDiffs, collapsedDirectories, setFileCollapsed, isFileCollapsed, revealFile } = useFileCollapse()
+  const path = 'src/lib/utils/a.ts'
+  setFileCollapsed(path, true)
+  setFileCollapsed('src/lib/b.ts', true)
+  toggleDirectory('src/lib')
+  toggleDirectory('src/lib2')
+  collapseDiffs.value = false
+  toggleDirectory('src')
+  revealFile(path)
+  assert.deepEqual([...collapsedDirectories.keys()], ['src/lib2'])
+  assert.equal(isFileCollapsed(path), false)
+  assert.equal(isFileCollapsed('src/lib/b.ts'), true)
+})
+
 test('opening a file inside closed folders reveals only that file until the next collapse', () => {
   const { toggleDirectory, isFileCollapsed, setFileCollapsed } = useFileCollapse()
   toggleDirectory('src/lib')

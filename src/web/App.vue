@@ -81,7 +81,7 @@ const searching = ref(false)
 const reviewed = ref<Record<string, string>>({})
 let reviewedRoot = ''
 const restoredReviewed = new Set<string>()
-const { collapseDiffs, collapsedFiles, collapsedDirectories, toggleDirectory, isFileCollapsed, setFileCollapsed } = useFileCollapse()
+const { collapseDiffs, collapsedFiles, collapsedDirectories, toggleDirectory, isFileCollapsed, setFileCollapsed, revealFile } = useFileCollapse()
 const error = ref('')
 const loading = ref(false)
 const comparisonWarning = ref('')
@@ -114,6 +114,9 @@ const filteredTree = computed(() => {
 })
 const activeFile = ref('')
 let activeFileFrame = 0
+let scrollingToComment = false
+function resumeFileTracking() { scrollingToComment = false }
+const scrollListeners = new AbortController()
 function updateActiveFile() {
   activeFileFrame = 0
   const threshold = Math.min(window.innerHeight * 0.35, 240)
@@ -126,7 +129,7 @@ function updateActiveFile() {
   activeFile.value = current
 }
 function scheduleActiveFile() {
-  if (!activeFileFrame) activeFileFrame = window.setTimeout(updateActiveFile, 0)
+  if (!scrollingToComment && !activeFileFrame) activeFileFrame = window.setTimeout(updateActiveFile, 0)
 }
 watch([view, filteredTree, collapsedFiles, collapsedDirectories], scheduleActiveFile, { flush: 'post' })
 const orphanedThreads = computed(() => threads.value.filter(thread => thread.path && !(diff.value?.files || []).some(file => file.path === thread.path || file.oldPath === thread.path)))
@@ -416,6 +419,7 @@ function toggleReviewed(file: DiffFile) {
   setFileCollapsed(file.path, next[file.path] === file.contextId)
 }
 function jump(path: string) {
+  resumeFileTracking()
   activeFile.value = path
   if (isFileCollapsed(path)) setFileCollapsed(path, false)
   requestAnimationFrame(() => document.getElementById(`file-${path}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
@@ -425,13 +429,19 @@ async function navigateThread(direction: number) {
   if (!list.length) return
   const thread = list[threadNavigation.nextIndex(list, direction)]
   currentThread.value = thread.id
+  scrollingToComment = false
   if (view.value !== 'discussions') {
     view.value = thread.path ? 'changes' : 'discussions'
     if (thread.path) {
       search.value = ''
       const file = diff.value?.files.find(item => item.path === thread.path || item.oldPath === thread.path)
       if (file) {
-        if (isFileCollapsed(file.path)) setFileCollapsed(file.path, false)
+        revealFile(file.path)
+        // The centered comment can be below the first visible diff.
+        window.clearTimeout(activeFileFrame)
+        activeFileFrame = 0
+        scrollingToComment = true
+        activeFile.value = file.path
         closedDiffFolds.value.delete(file.contextId)
         navigationVersions.value = { ...navigationVersions.value, [file.path]: (navigationVersions.value[file.path] ?? 0) + 1 }
       }
@@ -441,11 +451,17 @@ async function navigateThread(direction: number) {
   const find = () => document.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(thread.id)}"]`)
   let target = find()
   if (!target && view.value !== 'discussions') {
+    resumeFileTracking()
     view.value = 'discussions'
     await nextTick()
     target = find()
   }
-  if (target) threadNavigation.scrollTo(target)
+  if (target) {
+    if (scrollingToComment) {
+      document.querySelector<HTMLElement>('.sidebar .active-file')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+    threadNavigation.scrollTo(target)
+  }
 }
 function lineThreads(path: string, line: DiffLine) {
   return (commentThreadsByPath.value.get(path) ?? noCommentThreads).filter(thread => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line)
@@ -548,8 +564,13 @@ onMounted(async () => {
   window.addEventListener('resize', clampSidebar)
   view.value = saved.view === 'discussions' ? 'discussions' : 'changes'
   window.addEventListener('pagehide', saveView)
-  window.addEventListener('scroll', scheduleActiveFile, { passive: true })
-  window.addEventListener('resize', scheduleActiveFile)
+  const { signal } = scrollListeners
+  // A jump that doesn't move the page won't fire scrollend. Resume on input too.
+  for (const event of ['scrollend', 'wheel', 'touchmove', 'keydown', 'pointerdown']) {
+    window.addEventListener(event, resumeFileTracking, { passive: true, signal })
+  }
+  window.addEventListener('scroll', scheduleActiveFile, { passive: true, signal })
+  window.addEventListener('resize', scheduleActiveFile, { signal })
   await Promise.all([
     loadDiff(true), loadThreads(),
     api<ReviewMetadata>('/api/review/metadata').then(data => { review.value = data }).catch(report),
@@ -575,7 +596,7 @@ onMounted(async () => {
   events.onmessage = () => refresh()
   events.onerror = () => { error.value = t('connectionInterrupted') }
 })
-onUnmounted(() => { window.removeEventListener('pagehide', saveView); window.removeEventListener('resize', clampSidebar); window.removeEventListener('resize', scheduleActiveFile); window.removeEventListener('scroll', scheduleActiveFile); window.clearTimeout(activeFileFrame); events?.close() })
+onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehide', saveView); window.removeEventListener('resize', clampSidebar); window.clearTimeout(activeFileFrame); events?.close() })
 </script>
 
 <template>

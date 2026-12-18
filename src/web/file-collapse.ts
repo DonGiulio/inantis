@@ -32,5 +32,12 @@ export function useFileCollapse() {
     }
   }
 
-  return { collapseDiffs, collapsedFiles, collapsedDirectories, toggleDirectory, isFileCollapsed, setFileCollapsed }
+  function revealFile(path: string) {
+    collapsedFiles.delete(path)
+    for (const directory of collapsedDirectories.keys()) {
+      if (path.startsWith(directory + '/')) collapsedDirectories.delete(directory)
+    }
+  }
+
+  return { collapseDiffs, collapsedFiles, collapsedDirectories, toggleDirectory, isFileCollapsed, setFileCollapsed, revealFile }
 }
