@@ -71,6 +71,9 @@
 @media(max-width:800px){.sidebar-resizer{display:none}}
 .range-selected{position:relative;background-image:linear-gradient(#6845ad0c,#6845ad0c)}
 .range-selected::before{content:"";position:absolute;z-index:2;left:0;top:0;bottom:0;width:4px;background:#6845ad;pointer-events:none}
+.message:first-child{border-top:0;padding-top:0}
+.thread-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.message-meta .thread-actions{margin-left:auto}
 .message.message-draft{background:#fce9ec;padding:10px;border-radius:5px}
 .topbar{position:sticky;top:0;z-index:20}
 .review-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
