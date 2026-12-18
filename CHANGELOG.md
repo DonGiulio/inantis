@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The comment arrows now highlight the destination file in the sidebar and open its parent folders.
+- Selection search includes folded code and collapsed files in the loaded diff. The arrows reveal each match and its sidebar path. File counts use the same results, excluding omitted context.
 
 ## 0.1.7
 

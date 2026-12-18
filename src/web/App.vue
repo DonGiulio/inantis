@@ -6,6 +6,7 @@ import ThreadView from './ThreadView.vue'
 import CodeText from './CodeText.vue'
 import SplitDiff from './SplitDiff.vue'
 import SelectionSearch from './SelectionSearch.vue'
+import { findOccurrences, revealFolds, type Occurrence } from './selection-search'
 import ManualFoldRegion from './ManualFoldRegion.vue'
 import IgnoreWarning from './IgnoreWarning.vue'
 import ContextGap from './ContextGap.vue'
@@ -41,9 +42,7 @@ const diff = ref<Diff | null>(null)
 const threads = ref<Thread[]>([])
 const search = ref('')
 const selectedText = ref('')
-const selectionCounts = ref<Record<string, number>>({})
-const selectionFiles = new Map<string, string>()
-let selectionRequest = 0
+const selectionTarget = ref<Occurrence>()
 const tree = ref(true)
 const split = ref(false)
 const wrappedPaths = shallowReactive(new Set<string>())
@@ -114,8 +113,8 @@ const filteredTree = computed(() => {
 })
 const activeFile = ref('')
 let activeFileFrame = 0
-let scrollingToComment = false
-function resumeFileTracking() { scrollingToComment = false }
+let navigatingFile = false
+function resumeFileTracking() { navigatingFile = false }
 const scrollListeners = new AbortController()
 function updateActiveFile() {
   activeFileFrame = 0
@@ -129,7 +128,7 @@ function updateActiveFile() {
   activeFile.value = current
 }
 function scheduleActiveFile() {
-  if (!scrollingToComment && !activeFileFrame) activeFileFrame = window.setTimeout(updateActiveFile, 0)
+  if (!navigatingFile && !activeFileFrame) activeFileFrame = window.setTimeout(updateActiveFile, 0)
 }
 watch([view, filteredTree, collapsedFiles, collapsedDirectories], scheduleActiveFile, { flush: 'post' })
 const orphanedThreads = computed(() => threads.value.filter(thread => thread.path && !(diff.value?.files || []).some(file => file.path === thread.path || file.oldPath === thread.path)))
@@ -246,33 +245,25 @@ async function api<T>(url: string, options?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
-watch(() => [selectedText.value, diff.value?.root, ...(diff.value?.files.map(file => `${file.path}:${file.contextId}`) ?? [])], async () => {
-  const request = ++selectionRequest
+const openedSearchLines = computed<DiffLine[]>(() => openedLines.value.map((text, index) => ({
+  key: String(index), kind: 'context', text, newLine: index + 1,
+})))
+const occurrences = computed(() => {
   const query = selectedText.value
-  selectionCounts.value = {}
-  if (!query || !diff.value) return
-  const root = diff.value.root
-  const files = diff.value.files.filter(file => !file.binary && file.status !== 'D')
-  const counts = await Promise.all(files.map(async file => {
-    const key = `${root}:${file.path}:${file.contextId}`
-    let content = selectionFiles.get(key)
-    if (content === undefined) {
-      try {
-        content = (await api<{ content: string }>(`/api/file?${new URLSearchParams({ path: file.path })}`)).content
-        selectionFiles.set(key, content)
-      } catch { return [file.path, 0] as const }
-    }
-    let count = 0
-    for (let offset = 0; ;) {
-      const index = content.indexOf(query, offset)
-      if (index < 0) break
-      count++
-      offset = index + query.length
-    }
-    return [file.path, count] as const
-  }))
-  if (request === selectionRequest) selectionCounts.value = Object.fromEntries(counts)
+  if (!query) return []
+  if (view.value === 'file' && openedFile.value) {
+    return findOccurrences(openedFile.value.path, openedSearchLines.value, false, query)
+  }
+  if (view.value !== 'changes') return []
+  return filteredTree.value.files.flatMap(file =>
+    file.binary ? [] : findOccurrences(file.path, parsed.value.get(file.path)!, split.value, query))
 })
+const selectionCounts = computed(() => {
+  const counts: Record<string, number> = Object.create(null)
+  for (const { path } of occurrences.value) counts[path] = (counts[path] ?? 0) + 1
+  return counts
+})
+
 async function expandGap(file: DiffFile, key: string, direction: 'top' | 'bottom' | 'all') {
   if (loadingContext.value.has(file.contextId)) return
   let lines = contexts.get(file.contextId)
@@ -424,24 +415,43 @@ function jump(path: string) {
   if (isFileCollapsed(path)) setFileCollapsed(path, false)
   requestAnimationFrame(() => document.getElementById(`file-${path}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
 }
+function revealNavigationFile(path: string) {
+  revealFile(path)
+  // The centered result can be below the first visible diff.
+  window.clearTimeout(activeFileFrame)
+  activeFileFrame = 0
+  navigatingFile = true
+  activeFile.value = path
+  nextTick(() => document.querySelector<HTMLElement>('.sidebar .active-file')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+}
+function revealSelection(match: Occurrence) {
+  selectionTarget.value = match
+  if (view.value === 'file') {
+    revealFolds(match.parts, openedFolds.value, closedOpenedFolds.value, index => index)
+    return
+  }
+  revealNavigationFile(match.path)
+  if (split.value) return
+  const file = filteredTree.value.files.find(file => file.path === match.path)!
+  const closed = closedDiffFolds.value.get(file.contextId)
+  if (closed?.size) {
+    const lines = parsed.value.get(file.path)!
+    revealFolds(match.parts, diffFolds.value.get(file.contextId)!, closed, index => lines[index].key)
+  }
+}
 async function navigateThread(direction: number) {
   const list = navigationThreads.value
   if (!list.length) return
   const thread = list[threadNavigation.nextIndex(list, direction)]
   currentThread.value = thread.id
-  scrollingToComment = false
+  resumeFileTracking()
   if (view.value !== 'discussions') {
     view.value = thread.path ? 'changes' : 'discussions'
     if (thread.path) {
       search.value = ''
       const file = diff.value?.files.find(item => item.path === thread.path || item.oldPath === thread.path)
       if (file) {
-        revealFile(file.path)
-        // The centered comment can be below the first visible diff.
-        window.clearTimeout(activeFileFrame)
-        activeFileFrame = 0
-        scrollingToComment = true
-        activeFile.value = file.path
+        revealNavigationFile(file.path)
         closedDiffFolds.value.delete(file.contextId)
         navigationVersions.value = { ...navigationVersions.value, [file.path]: (navigationVersions.value[file.path] ?? 0) + 1 }
       }
@@ -456,12 +466,7 @@ async function navigateThread(direction: number) {
     await nextTick()
     target = find()
   }
-  if (target) {
-    if (scrollingToComment) {
-      document.querySelector<HTMLElement>('.sidebar .active-file')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }
-    threadNavigation.scrollTo(target)
-  }
+  if (target) threadNavigation.scrollTo(target)
 }
 function lineThreads(path: string, line: DiffLine) {
   return (commentThreadsByPath.value.get(path) ?? noCommentThreads).filter(thread => thread.side === 'old' ? line.oldLine === thread.line : line.newLine === thread.line)
@@ -608,7 +613,7 @@ onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehid
     <button v-if="!closed && hasDrafts" class="primary" :disabled="busy" @click="completeReview">{{ t('completeReview') }}</button>
     <details class="close-menu"><summary>{{ t('closeReview') }}</summary><div class="close-panel"><p>{{ t('keepMarkdown') }}</p><div class="actions"><button :disabled="busy" @click="closeReview(true)">{{ t('keep') }}</button><button class="danger" :disabled="busy" @click="closeReview(false)">{{ t('delete') }}</button></div></div></details>
   </header>
-  <SelectionSearch v-if="!closed" @selection="selectedText = $event" />
+  <SelectionSearch v-if="!closed" :matches="occurrences" @selection="selectedText = $event" @reveal="revealSelection" />
   <div v-if="!closed && navigationThreads.length" class="comment-navigation" :class="{ 'with-selection': selectedText }" role="group" :aria-label="t('commentNavigation')">
     <small>{{ t('commentsLabel') }}</small>
     <span aria-live="polite">{{ currentThreadIndex + 1 }} / {{ navigationThreads.length }}</span>
@@ -663,7 +668,7 @@ onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehid
         <section v-if="view === 'file' && openedFile" id="opened-file" class="file-card">
           <div class="file-header"><FileIcon :path="openedFile.path" /><strong>{{ openedFile.path }}</strong><button @click="openedFile = null; view = 'changes'">{{ t('closeFile') }}</button></div>
           <ThreadView v-for="thread in unplacedOpenedThreads(openedFile.path, openedFile.content)" :key="thread.id" :thread="thread" show-location @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
-          <ManualFoldRegion v-slot="manual" class="diff-scroll" :reset-on="openedFile" @pointercancel.capture="commentDragging = false">
+          <ManualFoldRegion v-slot="manual" class="diff-scroll" :reset-on="openedFile" :reveal="selectionTarget?.parts" @pointercancel.capture="commentDragging = false">
             <template v-for="(text, index) in openedLines" :key="index">
               <template v-if="!hiddenFold(index, openedFolds, start => closedOpenedFolds.has(start))">
               <button v-if="manual.count(String(index))" type="button" class="fold-summary manual-fold" aria-expanded="false" @click="manual.expand(String(index))">▸ {{ t('hiddenFoldLines', { count: manual.count(String(index)) }) }}</button>
@@ -693,8 +698,8 @@ onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehid
           <ThreadView v-for="thread in unplacedFileThreads(file)" :key="thread.id" :thread="thread" show-location :show-resolved="shownClosed.has(file.path)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
           <div v-if="!isFileCollapsed(file.path)" class="diff-scroll" :class="{ 'wrap-lines': wrappedPaths.has(file.path) }" @pointercancel.capture="commentDragging = false">
             <p v-if="file.binary" class="empty">{{ t('binaryFile') }}</p><p v-else-if="!parsed.get(file.path)?.length" class="empty">{{ t('noTextDiff') }}</p>
-            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :threads="commentThreadsByPath.get(file.path) ?? noCommentThreads" :show-resolved="shownClosed.has(file.path)" :wrap="wrappedPaths.has(file.path)" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
-            <ManualFoldRegion v-else :key="`unified:${file.contextId}`" v-slot="manual" class="unified-lines" :reset-on="navigationVersions[file.path]">
+            <SplitDiff v-else-if="split" :key="file.contextId" :path="file.path" :lines="parsed.get(file.path) || []" :inline-changes="inlineByFile.get(file.path)" :navigation-version="navigationVersions[file.path]" :reveal="selectionTarget?.path === file.path ? selectionTarget.parts : undefined" :threads="commentThreadsByPath.get(file.path) ?? noCommentThreads" :show-resolved="shownClosed.has(file.path)" :wrap="wrappedPaths.has(file.path)" @expand="expandGap(file, $event.key, $event.direction)" @changed="loadThreads" @error="error = $event" @open-file="openFile($event)" />
+            <ManualFoldRegion v-else :key="`unified:${file.contextId}`" v-slot="manual" class="unified-lines" :reset-on="navigationVersions[file.path]" :reveal="selectionTarget?.path === file.path ? selectionTarget.parts : undefined">
               <template v-for="(line, index) in parsed.get(file.path)" :key="line.key">
                 <template v-if="!hiddenFold(index, diffFolds.get(file.contextId) || new Map(), start => closedDiffFolds.get(file.contextId)?.has((parsed.get(file.path) || [])[start].key) ?? false)">
                 <button v-if="manual.count(line.key)" type="button" class="fold-summary manual-fold" aria-expanded="false" @click="manual.expand(line.key)">▸ {{ t('hiddenFoldLines', { count: manual.count(line.key) }) }}</button>

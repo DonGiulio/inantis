@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { shallowReactive, watch } from 'vue'
+import type { MatchPart } from './selection-search'
 
-const props = defineProps<{ resetOn?: unknown }>()
+const props = defineProps<{ resetOn?: unknown; reveal?: MatchPart[] }>()
 const emit = defineEmits<{ change: [] }>()
 // Row keys survive context expansion, unlike indices into the displayed diff.
 const folds = shallowReactive(new Map<string, readonly string[]>())
@@ -19,6 +20,10 @@ function count(key: string) {
   return keys?.[0] === key ? keys.length : 0
 }
 watch(() => props.resetOn, () => { if (folds.size) { folds.clear(); emit('change') } })
+watch(() => props.reveal, parts => {
+  if (!parts || !folds.size) return
+  for (const { key } of parts) if (folds.has(key)) expand(key)
+})
 </script>
 
 <template>

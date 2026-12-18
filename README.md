@@ -54,6 +54,8 @@ For Codex, refresh the marketplace with `codex plugin marketplace upgrade inanti
 
 Use the gutter arrow to fold a recognized code block, including multiline Ruby methods in `.rb` files. For any language, select code text across consecutive rows and choose **Collapse selection**. Click the hidden-line count to expand them again. In side-by-side view, both columns fold together. A changed file diff reopens manual folds.
 
+Select code and use the **selection** arrows to visit matches, including those in folded blocks and collapsed files. Each jump opens the matching block and shows the file in the sidebar. The arrows and sidebar counts cover the loaded diff only. Expand omitted context to include it in the search.
+
 ![The discussions view with a reviewer comment and agent reply](assets/screenshots/discussions.png)
 
 To tell open sessions apart, give each one a title and an optional Markdown description:

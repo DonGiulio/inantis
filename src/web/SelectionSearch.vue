@@ -1,23 +1,28 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { Occurrence } from './selection-search'
 import { t } from './i18n'
 
 const props = withDefaults(defineProps<{
+  matches: Occurrence[]
   labels?: { previous: string; next: string; count: string }
 }>(), {
   labels: () => ({ previous: 'Previous occurrence', next: 'Next occurrence', count: '{current} of {total}' }),
 })
 
 const selector = '.code-row:not(.hunk):not(.meta) > code, .split-cell > code'
-const host = ref<HTMLElement | null>(null)
 const query = ref('')
-const emit = defineEmits<{ selection: [text: string] }>()
-watch(query, text => emit('selection', text))
+const emit = defineEmits<{ selection: [text: string]; reveal: [match: Occurrence] }>()
+watch(query, text => emit('selection', text), { flush: 'sync' })
 const current = ref(0)
-const total = ref(0)
+watch(() => props.matches, matches => {
+  current.value = Math.min(current.value, Math.max(0, matches.length - 1))
+  schedule(true)
+}, { flush: 'post' })
 const canCollapse = ref(false)
 const rectangles = ref<{ left: number; top: number; width: number; height: number; active: boolean }[]>([])
-let matches: Range[][] = []
+let rendered: Range[][] = []
+let rangesDirty = false
 let observer: MutationObserver | undefined
 let selectedCode: HTMLElement | null = null
 let frame = 0
@@ -138,52 +143,40 @@ function lineRanges(code: HTMLElement, start: number, end: number): Range | null
   return rangeAt(nodes, start, end)
 }
 
-function findMatches() {
-  const previous = matches[current.value]?.[0]
-  const found: Range[][] = []
-  let selected = -1
-  const selection = document.getSelection()
-  const selectionRange = selection?.rangeCount ? selection.getRangeAt(0) : null
-  if (query.value) {
-    for (const group of codeGroups()) {
-      const lines = group.map(code => code.textContent ?? '')
-      const text = lines.join('\n')
-      for (let offset = 0; offset <= text.length - query.value.length;) {
-        const index = text.indexOf(query.value, offset)
-        if (index < 0) break
-        const ranges: Range[] = []
-        let position = 0
-        for (let i = 0; i < lines.length; i++) {
-          const start = Math.max(0, index - position)
-          const end = Math.min(lines[i].length, index + query.value.length - position)
-          if (end > start) {
-            const range = lineRanges(group[i], start, end)
-            if (range) ranges.push(range)
-          }
-          position += lines[i].length + 1
-          if (position > index + query.value.length) break
-        }
-        const first = ranges[0]
-        if (first && !found.some(item => item.length === ranges.length && item.every((part, i) => part.startContainer === ranges[i].startContainer && part.startOffset === ranges[i].startOffset && part.endContainer === ranges[i].endContainer && part.endOffset === ranges[i].endOffset))) {
-          if (selectionRange && first.compareBoundaryPoints(Range.START_TO_START, selectionRange) === 0) selected = found.length
-          else if (selected < 0 && first.startContainer === previous?.startContainer && first.startOffset === previous.startOffset) selected = found.length
-          found.push(ranges)
-        }
-        offset = index + query.value.length
-      }
+// Only mounted cells can supply DOM ranges. Their indices are the original
+// diff row indices, so opening a fold never renumbers the search results.
+function bindRanges() {
+  if (!rangesDirty) return
+  rangesDirty = false
+  if (!props.matches.length) { rendered = []; return }
+  const cells = new Map<string, HTMLElement>()
+  for (const file of document.querySelectorAll<HTMLElement>('.file-card')) {
+    const path = file.dataset.diffPath ?? props.matches[0].path
+    for (const code of file.querySelectorAll<HTMLElement>(selector)) {
+      const row = code.closest<HTMLElement>('[data-fold-index]')
+      if (!row) continue
+      const column = code.parentElement!.dataset.side ?? 'unified'
+      cells.set(`${column}:${row.dataset.foldIndex}:${path}`, code)
     }
   }
-  const selectedMatch = found[selected]
-  found.sort((a, b) => a[0].compareBoundaryPoints(Range.START_TO_START, b[0]))
-  matches = found
-  total.value = found.length
-  current.value = selectedMatch ? found.indexOf(selectedMatch) : Math.min(current.value, Math.max(0, found.length - 1))
+  rendered = props.matches.map(match => {
+    const ranges: Range[] = []
+    for (const part of match.parts) {
+      if (part.start === part.end) continue
+      const code = cells.get(`${match.column}:${part.row}:${match.path}`)
+      if (!code) continue
+      const range = lineRanges(code, part.start, part.end)
+      if (range) ranges.push(range)
+    }
+    return ranges
+  })
 }
 
 function draw() {
   frame = 0
+  bindRanges()
   const result: typeof rectangles.value = []
-  matches.forEach((ranges, index) => ranges.forEach(range => {
+  rendered.forEach((ranges, index) => ranges.forEach(range => {
     const code = codeFor(range.startContainer)
     if (!code?.isConnected) return
     for (const rect of range.getClientRects()) {
@@ -214,12 +207,12 @@ function draw() {
 function schedule(scan = false) {
   if (scan) {
     canCollapse.value = !!selectedFoldRows()
-    findMatches()
+    rangesDirty = true
   }
   if (!frame) frame = requestAnimationFrame(draw)
 }
 
-function selectionChanged() {
+async function selectionChanged() {
   const selection = document.getSelection()
   if (!selection || selection.isCollapsed || !selection.rangeCount) {
     if (!selectedCode || selectedCode.isConnected) query.value = ''
@@ -230,7 +223,7 @@ function selectionChanged() {
   const range = selection.getRangeAt(0)
   const start = codeFor(range.startContainer)
   const end = codeFor(range.endContainer)
-  const group = start && end ? codeGroups().find(lines => lines.includes(start) && lines.indexOf(end) >= lines.indexOf(start)) : undefined
+  const group = start && end ? start === end ? [start] : codeGroups().find(lines => lines.includes(start) && lines.indexOf(end) >= lines.indexOf(start)) : undefined
   selectedCode = group ? start : null
   if (group && start && end) {
     const first = group.indexOf(start), last = group.indexOf(end)
@@ -248,14 +241,24 @@ function selectionChanged() {
       query.value = lines.join('\n')
     }
   } else query.value = ''
-  current.value = 0
-  schedule(true)
+  await nextTick()
+  canCollapse.value = !!selectedFoldRows()
+  bindRanges()
+  schedule()
+  const selected = rendered.findIndex(parts => parts[0]?.compareBoundaryPoints(Range.START_TO_START, range) === 0)
+  current.value = Math.max(0, selected)
 }
 
-function navigate(direction: number) {
-  if (!matches.length) return
-  current.value = (current.value + direction + matches.length) % matches.length
-  const range = matches[current.value][0]
+async function navigate(direction: number) {
+  const count = props.matches.length
+  if (!count) return
+  current.value = (current.value + direction + count) % count
+  emit('reveal', props.matches[current.value])
+  await nextTick()
+  if (!rendered[current.value]?.[0]?.startContainer.isConnected) rangesDirty = true
+  bindRanges()
+  const range = rendered[current.value]?.[0]
+  if (!range) return
   const code = codeFor(range.startContainer)
   if (!code) return
   code.scrollIntoView({ block: 'center', inline: 'nearest' })
@@ -286,7 +289,9 @@ onMounted(() => {
   window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', onResize)
   observer = new MutationObserver(records => {
-    if (records.some(record => !host.value?.contains(record.target))) schedule(true)
+    if (records.some(record => record.target instanceof Element
+      ? record.target.closest('.file-card, .content')
+      : record.target.parentElement?.closest('.file-card'))) schedule(true)
   })
   observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributeFilter: ['data-fold-index', 'data-fold-key', 'data-manual-fold-region', 'hidden'] })
   selectionChanged()
@@ -302,12 +307,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="host" class="selection-search">
+  <div class="selection-search">
     <div v-for="(rect, index) in rectangles" :key="index" class="selection-mark" :class="{ active: rect.active }" :style="{ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }" aria-hidden="true"></div>
-    <div v-if="total || canCollapse" class="selection-controls" role="group" :aria-label="t('selectionLabel')" @mousedown.prevent>
+    <div v-if="matches.length || canCollapse" class="selection-controls" role="group" :aria-label="t('selectionLabel')" @mousedown.prevent>
       <small>{{ t('selectionLabel') }}</small>
-      <template v-if="total">
-        <span aria-live="polite">{{ props.labels.count.replace('{current}', String(current + 1)).replace('{total}', String(total)) }}</span>
+      <template v-if="matches.length">
+        <span aria-live="polite">{{ props.labels.count.replace('{current}', String(current + 1)).replace('{total}', String(matches.length)) }}</span>
         <button type="button" :aria-label="props.labels.previous" :title="props.labels.previous" @click="navigate(-1)">↑</button>
         <button type="button" :aria-label="props.labels.next" :title="props.labels.next" @click="navigate(1)">↓</button>
       </template>

@@ -9,30 +9,13 @@ import { findFolds } from './folding'
 import { commentLineClasses } from './comment-highlights'
 import type { ChangeRange } from './inline-diff'
 import type { DiffLine, Thread } from './types'
+import { splitRows, type Row } from './split-rows'
+import { revealFolds, type MatchPart } from './selection-search'
 
-const props = defineProps<{ path: string; lines: DiffLine[]; threads: Thread[]; wrap?: boolean; inlineChanges?: Map<string, ChangeRange[]>; navigationVersion?: number; showResolved?: boolean }>()
+const props = defineProps<{ path: string; lines: DiffLine[]; threads: Thread[]; wrap?: boolean; inlineChanges?: Map<string, ChangeRange[]>; navigationVersion?: number; reveal?: MatchPart[]; showResolved?: boolean }>()
 const commentThreads = computed(() => props.threads.filter(thread => thread.path === props.path && thread.line !== null))
 const emit = defineEmits<{ changed: []; error: [message: string]; openFile: [path: string]; expand: [value: { key: string; direction: 'top' | 'bottom' | 'all' }] }>()
-type Row = { key: string; header?: DiffLine; old?: DiffLine; new?: DiffLine }
-const rows = computed<Row[]>(() => {
-  const result: Row[] = []
-  const lines = props.lines
-  for (let i = 0; i < lines.length;) {
-    const line = lines[i]
-    if (line.kind === 'deletion' || line.kind === 'addition') {
-      const old: DiffLine[] = [], added: DiffLine[] = []
-      while (i < lines.length && (lines[i].kind === 'deletion' || lines[i].kind === 'addition')) {
-        const item = lines[i++]
-        ;(item.kind === 'deletion' ? old : added).push(item)
-      }
-      for (let n = 0; n < Math.max(old.length, added.length); n++) result.push({ key: `${line.key}-${n}`, old: old[n], new: added[n] })
-    } else {
-      result.push(line.kind === 'context' ? { key: line.key, old: line, new: line } : { key: line.key, header: line })
-      i++
-    }
-  }
-  return result
-})
+const rows = computed(() => splitRows(props.lines))
 const closedFolds = ref(new Set<string>())
 const folds = computed(() => {
   const result = new Map<number, number>()
@@ -81,6 +64,12 @@ function toggleFold(key: string) {
 }
 watch(() => props.path, () => { closedFolds.value = new Set() })
 watch(() => props.navigationVersion, () => { closedFolds.value = new Set() })
+watch(() => props.reveal, parts => {
+  if (!parts || !closedFolds.value.size) return
+  const size = closedFolds.value.size
+  revealFolds(parts, folds.value, closedFolds.value, index => rows.value[index].key)
+  if (closedFolds.value.size !== size) observeContent()
+})
 const view = ref<HTMLElement | null>(null)
 const scrollbar = ref<HTMLElement | null>(null)
 const scrollOffset = ref(0)
@@ -209,7 +198,7 @@ async function save(published = false) {
 </script>
 <template>
   <div ref="view" :class="['split-view', { 'wrap-lines': wrap }]" :style="{ '--split-offset': `${scrollOffset}px` }" @wheel="scrollOnWheel" @pointercancel.capture="draggingRange = false">
-    <ManualFoldRegion v-slot="manual" :reset-on="navigationVersion" @change="observeContent">
+    <ManualFoldRegion v-slot="manual" :reset-on="navigationVersion" :reveal="reveal" @change="observeContent">
     <template v-for="(row, index) in rows" :key="row.key">
       <template v-if="!hidden(index)">
       <button v-if="manual.count(row.key)" type="button" class="fold-summary manual-fold" aria-expanded="false" @click="manual.expand(row.key)">▸ {{ t('hiddenFoldLines', { count: manual.count(row.key) }) }}</button>
