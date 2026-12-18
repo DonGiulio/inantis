@@ -56,6 +56,10 @@ Use the gutter arrow to fold a recognized code block, including multiline Ruby m
 
 Select code and use the **selection** arrows to visit matches, including those in folded blocks and collapsed files. Each jump opens the matching block and shows the file in the sidebar. The arrows and sidebar counts cover the loaded diff only. Expand omitted context to include it in the search.
 
+Choose **Extended search** next to the selection arrows or under **Search code** to search the local repository, including unchanged files and untracked files that Git does not ignore. Select a filename to preview the full file with matches highlighted. Close the preview to return to the list with your checkboxes intact.
+
+Use **Add to diff** in the preview or **Add selected to diff** in the list to show matches with three lines of expandable context on either side. Files already in the diff keep their changes. These excerpts are local to the current review: they survive automatic updates but disappear when you reload the page or change comparisons. Nothing is staged or written to the files.
+
 ![The discussions view with a reviewer comment and agent reply](assets/screenshots/discussions.png)
 
 To tell open sessions apart, give each one a title and an optional Markdown description:

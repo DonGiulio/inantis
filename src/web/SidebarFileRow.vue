@@ -34,6 +34,7 @@ const closedLabel = computed(() => t(props.shownClosed ? 'hideClosedThreads' : '
       <button v-if="counts?.closed" type="button" class="closed-thread-count" :aria-expanded="shownClosed"
         :aria-label="closedLabel" :title="closedLabel" @click="emit('toggleClosed')">({{ counts.closed }})</button>
     </span>
-    <span class="file-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span>
+    <span v-if="file.status === 'context'" class="file-stats">{{ t('searchContext') }}</span>
+    <span v-else class="file-stats"><span class="added">+{{ file.additions }}</span> <span class="removed">−{{ file.deletions }}</span></span>
   </div>
 </template>

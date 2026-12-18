@@ -11,6 +11,7 @@ import { getDiff, getDiffContext, streamDiff } from '../git/index.js';
 import { ReviewStore } from '../review/index.js';
 import { AppError, errorMessage, resolveLocale, translate } from '../locales/index.js';
 import { getCommentIgnoreStatus } from './comment-ignore.js';
+import { extendedSearch } from './extended-search.js';
 
 const exec = promisify(execFile);
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '../web');
@@ -122,6 +123,17 @@ export async function createServer(root: string, commentsDir?: string, metadata:
       offset = textEnd + 1;
     }
     return { matches };
+  });
+  app.post<{ Body: { q?: unknown } }>('/api/search/extended', async (request, reply) => {
+    const q = request.body?.q;
+    if (typeof q !== 'string' || !q || q.includes('\0')) throw new AppError('invalidSearch');
+    // The incoming message closes as soon as its body has been consumed.
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    reply.raw.once('close', disconnect);
+    try {
+      return await extendedSearch(canonicalRoot, store.markdownPath(), q, controller.signal);
+    } finally { reply.raw.off('close', disconnect); }
   });
   app.get('/api/file', async (request) => {
     const { path } = request.query as { path?: string };

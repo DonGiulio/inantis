@@ -5,15 +5,15 @@ import { t } from './i18n'
 
 const props = withDefaults(defineProps<{
   matches: Occurrence[]
+  suspended: boolean
   labels?: { previous: string; next: string; count: string }
 }>(), {
   labels: () => ({ previous: 'Previous occurrence', next: 'Next occurrence', count: '{current} of {total}' }),
 })
 
 const selector = '.code-row:not(.hunk):not(.meta) > code, .split-cell > code'
-const query = ref('')
-const emit = defineEmits<{ selection: [text: string]; reveal: [match: Occurrence] }>()
-watch(query, text => emit('selection', text), { flush: 'sync' })
+const query = defineModel<string>({ required: true })
+const emit = defineEmits<{ extend: []; reveal: [match: Occurrence] }>()
 const current = ref(0)
 watch(() => props.matches, matches => {
   current.value = Math.min(current.value, Math.max(0, matches.length - 1))
@@ -213,8 +213,12 @@ function schedule(scan = false) {
 }
 
 async function selectionChanged() {
+  if (props.suspended) return
   const selection = document.getSelection()
   if (!selection || selection.isCollapsed || !selection.rangeCount) {
+    // Native dialogs restore focus to the opener and can queue selectionchange
+    // after close, even though the user hasn't cleared the search.
+    if (document.activeElement?.matches('[data-extended-search]')) return
     if (!selectedCode || selectedCode.isConnected) query.value = ''
     selectedCode = null
     schedule(true)
@@ -315,6 +319,7 @@ onBeforeUnmount(() => {
         <span aria-live="polite">{{ props.labels.count.replace('{current}', String(current + 1)).replace('{total}', String(matches.length)) }}</span>
         <button type="button" :aria-label="props.labels.previous" :title="props.labels.previous" @click="navigate(-1)">↑</button>
         <button type="button" :aria-label="props.labels.next" :title="props.labels.next" @click="navigate(1)">↓</button>
+        <button type="button" data-extended-search aria-haspopup="dialog" @click="emit('extend')">{{ t('extendedSearch') }}</button>
       </template>
       <button v-if="canCollapse" type="button" @click="collapseSelection">{{ t('collapseSelection') }}</button>
     </div>
