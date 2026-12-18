@@ -647,7 +647,7 @@ onUnmounted(() => { scrollListeners.abort(); window.removeEventListener('pagehid
 
 <template>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">◈</span> {{ t('appTitle') }}</div>
+    <div class="brand"><img class="brand-mark" src="/inantis.svg" alt="" width="22" height="22"> {{ t('appTitle') }}</div>
     <strong v-if="review.title" class="review-title" :title="review.title">{{ review.title }}</strong>
     <span v-if="diff" class="repo-path" :title="diff.root">{{ diff.root }}</span>
     <button v-if="!closed" type="button" :aria-label="t('tourOpen')" :title="t('tourOpen')" @click="startTour">?</button>
